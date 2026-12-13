@@ -54,6 +54,57 @@ fn done() -> Message {
 }
 
 #[test]
+fn local_search_admission_and_idle_ticks_send_nothing() {
+    let mut world = in_bazaar();
+    let mut feature = Bazaar::titanium();
+    let outcome = testing::run(|out| {
+        feature.admitted(&mut world, out)?;
+        feature.tick(out.now + WAIT, &mut world, out)
+    });
+    assert!(outcome.result.is_ok());
+    assert_eq!(outcome.sent, []);
+    assert!(feature.asked.is_none() && feature.sent.is_none());
+}
+
+#[test]
+fn a_failed_search_send_does_not_start_a_wait_or_pace() {
+    struct Broken;
+    impl super::super::feature::Sink for Broken {
+        fn send(&mut self, _: &eq_network_game::command::EncodedCommand) -> Result<()> {
+            anyhow::bail!("synthetic send failure")
+        }
+
+        fn send_unreliable(&mut self, _: &eq_network_game::command::EncodedCommand) -> Result<()> {
+            anyhow::bail!("synthetic send failure")
+        }
+
+        fn last_received_seconds(&self) -> u64 {
+            0
+        }
+    }
+
+    let mut world = in_bazaar();
+    let mut feature = Bazaar::titanium();
+    let failed = testing::run(|out| {
+        let mut broken = Broken;
+        let mut failing = Out {
+            now: out.now,
+            sink: &mut broken,
+            log: &mut *out.log,
+            wire: out.wire,
+            sender: out.sender,
+        };
+        feature.handle(&search(), &mut world, &mut failing)
+    });
+    assert!(failed.result.is_err());
+    assert_eq!(failed.sent, []);
+    assert!(feature.asked.is_none() && feature.sent.is_none());
+    let retry = testing::run(|out| feature.handle(&search(), &mut world, out));
+    assert!(retry.result.is_ok());
+    assert_eq!(retry.sent.len(), 1);
+}
+
+#[test]
 fn a_search_goes_only_in_the_bazaar() {
     let mut world = in_bazaar();
     *world.zone = (202, 0);

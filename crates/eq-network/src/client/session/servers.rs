@@ -1339,6 +1339,16 @@ impl ServerType for Project1999 {
 struct EqEmu;
 
 impl ServerType for EqEmu {
+    /// Read-only search is staged on endpoint-constrained local sessions until
+    /// its attended row passes (6.550a). Public sessions remain unlisted.
+    fn bazaar(&self, setup: &Setup<'_>) -> Provided {
+        if setup.local_only {
+            offer(Box::new(super::bazaar::Bazaar::titanium()))
+        } else {
+            None
+        }
+    }
+
     fn purchases(&self) -> Provided {
         offer(Box::<super::purchases::Purchases>::default())
     }
