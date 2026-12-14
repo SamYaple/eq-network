@@ -1,7 +1,9 @@
 //! The zone session: admission, the player's commands and the zone's traffic
 //! until the character leaves for another zone, the world or the character list.
 use super::{
-    actions, ensure,
+    actions,
+    doors::Received,
+    ensure,
     feature::{Feature, Out, World},
     servers, CharacterSession, ClientCommand, ClientEvent, ConnectionStage, ConnectionState,
     DecodeError, Duration, Events, Instant, RecordEvent, Result, Shield, ZoneExit,
@@ -145,8 +147,22 @@ impl Features {
     /// Lets every feature record a message from before the zone admitted the
     /// player.
     fn admit(&mut self, message: &Message, world: &mut World, now: Instant) -> Result<()> {
+        self.admit_from(message, None, world, now)
+    }
+
+    fn admit_from(
+        &mut self,
+        message: &Message,
+        tails: Option<&[[u8; 12]]>,
+        world: &mut World,
+        now: Instant,
+    ) -> Result<()> {
         for feature in &mut self.provided {
-            feature.admit(message, world, now)?;
+            if let Some(tails) = tails {
+                feature.admit_received(message, Some(tails), world, now)?;
+            } else {
+                feature.admit(message, world, now)?;
+            }
         }
         Ok(())
     }
@@ -327,8 +343,23 @@ impl Features {
         world: &mut World,
         out: &mut Out<'_, '_>,
     ) -> Result<()> {
+        self.observe_from(message, None, world, out)
+    }
+
+    fn observe_from(
+        &mut self,
+        message: &Message,
+        tails: Option<&[[u8; 12]]>,
+        world: &mut World,
+        out: &mut Out<'_, '_>,
+    ) -> Result<()> {
         for feature in &mut self.provided {
-            if let Err(error) = feature.observe(message, world, out) {
+            let observed = if let Some(tails) = tails {
+                feature.observe_received(message, Some(tails), world, out)
+            } else {
+                feature.observe(message, world, out)
+            };
+            if let Err(error) = observed {
                 // A response to completed incoming news may be refused by the
                 // already ended transport. It was not submitted. Keep the
                 // remaining observers/prefix readable, then receive reports
@@ -687,23 +718,25 @@ fn run_connected(
         // a kind no server is known to send leaves a trace, once a session.
         // What the handshake keeps to itself is not read again.
         let messages = if admission.kept() {
-            Vec::new()
+            Received::ordinary(Vec::new())
         } else {
-            unheard.sift(
+            read_received(
+                server.wire(),
+                packet.opcode,
+                &packet.body,
+                server.item_rules(),
+            )
+            .sift(
+                &mut unheard,
                 server.wire(),
                 (packet.opcode, &packet.body),
-                read_messages(
-                    server.wire(),
-                    packet.opcode,
-                    &packet.body,
-                    server.item_rules(),
-                ),
                 log,
             )?
         };
         if context.commands.is_none() && !world.ready() && !entry_position_superseded {
             // A later handshake packet cannot restore a superseded fallback.
             entry_position_superseded = messages
+                .messages()
                 .iter()
                 .any(|message| supersedes_entry_position(message, &world));
         }
@@ -712,16 +745,21 @@ fn run_connected(
             // Keep the communication stream without giving the player
             // features a live world or ignoring an explicit logout.
             if !reported_recording_offer {
-                let offer = messages.iter().find_map(|message| match message {
-                    Message::ZoneOffer(_) => {
-                        Some("Zone offer received; record-only mode cannot follow it")
-                    }
-                    Message::Unreadable {
-                        part: Part::ZoneOffer,
-                        ..
-                    } => Some("Unreadable zone offer received; record-only mode cannot follow it"),
-                    _ => None,
-                });
+                let offer = messages
+                    .messages()
+                    .iter()
+                    .find_map(|message| match message {
+                        Message::ZoneOffer(_) => {
+                            Some("Zone offer received; record-only mode cannot follow it")
+                        }
+                        Message::Unreadable {
+                            part: Part::ZoneOffer,
+                            ..
+                        } => Some(
+                            "Unreadable zone offer received; record-only mode cannot follow it",
+                        ),
+                        _ => None,
+                    });
                 if let Some(offer) = offer {
                     log.diagnostic(offer.into())?;
                     reported_recording_offer = true;
@@ -729,11 +767,12 @@ fn run_connected(
             }
             ensure!(
                 !messages
+                    .messages()
                     .iter()
                     .any(|message| matches!(message, Message::LoggedOut)),
                 "server logged the character out"
             );
-        } else if let Some(exit) = hear(
+        } else if let Some(exit) = hear_received(
             messages,
             &mut features,
             &mut world,
@@ -840,14 +879,24 @@ const MOST_NEWS: usize = 16;
 
 /// Keeps opcode and body length on existing world rejection diagnostics.
 /// The decoder's reason and message count are preserved; no body is logged.
+#[cfg(test)]
 fn read_messages(
     wire: &dyn super::wire::Wire,
     opcode: u16,
     body: &[u8],
     item_rules: eq_network_game::inventory::ItemRules,
 ) -> Vec<Message> {
-    let mut messages = wire.messages(opcode, body, item_rules);
-    for message in &mut messages {
+    read_received(wire, opcode, body, item_rules).parts().0
+}
+
+fn read_received(
+    wire: &dyn super::wire::Wire,
+    opcode: u16,
+    body: &[u8],
+    item_rules: eq_network_game::inventory::ItemRules,
+) -> Received {
+    let mut messages = wire.received(opcode, body, item_rules);
+    for message in messages.messages_mut() {
         if let Message::Unreadable {
             part: eq_network_game::message::Part::World,
             error,
@@ -879,9 +928,29 @@ fn hear(
     out: &mut Out<'_, '_>,
     follows_zones: bool,
 ) -> Result<Option<ZoneExit>> {
+    hear_received(
+        Received::ordinary(messages),
+        features,
+        world,
+        out,
+        follows_zones,
+    )
+}
+
+fn hear_received(
+    messages: Received,
+    features: &mut Features,
+    world: &mut World,
+    out: &mut Out<'_, '_>,
+    follows_zones: bool,
+) -> Result<Option<ZoneExit>> {
+    let (messages, mut root_tails) = messages.parts();
     let mut queue = std::collections::VecDeque::from(messages);
     let mut news = 0;
     while let Some(mut message) = queue.pop_front() {
+        // Only the single validated spawn constructor can supply this.
+        // Consume it on the root turn before any explain, continue or local news.
+        let tails = root_tails.take();
         features.explain(&mut message, world, out.now);
         // Mac 0x4e06ef does nothing for an equal/lower character level.
         // Drop it before other consumers or the host see a fictitious loss,
@@ -912,7 +981,13 @@ fn hear(
                 *world.underworld.write(&OWNER) =
                     super::transfers::underworld::Header::from_zone(description);
             }
-            features.observe(&message, world, out)?;
+            if let Some(tails) = tails.as_deref() {
+                features.observe_from(&message, Some(tails), world, out)?;
+            } else {
+                features.observe(&message, world, out)?;
+            }
+        } else if let Some(tails) = tails.as_deref() {
+            features.admit_from(&message, Some(tails), world, out.now)?;
         } else {
             features.admit(&message, world, out.now)?;
         }
@@ -1160,6 +1235,12 @@ mod item_move_tests;
 
 #[cfg(test)]
 mod reading_tests;
+
+#[cfg(test)]
+mod door_records_tests;
+
+#[cfg(test)]
+mod door_records_projection_tests;
 
 #[cfg(test)]
 mod combat_tests;

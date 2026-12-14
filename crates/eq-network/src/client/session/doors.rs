@@ -1,4 +1,6 @@
 //! Doors: the zone's door table and the player's clicks on them.
+mod received;
+pub(super) use received::Received;
 #[cfg(test)]
 mod eqmac_tests;
 use super::{
@@ -27,6 +29,8 @@ const OWNER: Owner = Owner(());
 /// The zone's doors in this admission.
 pub(super) struct Doors {
     table: eq_network_game::doors::Doors,
+    /// Raw facts only for this owner's current received Titanium definitions.
+    records: Records,
     /// When the table last gained or lost doors; older clicks are stale.
     changed_at: Instant,
     dialect: GameDialect,
@@ -40,6 +44,7 @@ impl Default for Doors {
     fn default() -> Self {
         Self {
             table: eq_network_game::doors::Doors::default(),
+            records: Records::default(),
             changed_at: Instant::now(),
             dialect: GameDialect::Titanium,
             hinges: BTreeMap::new(),
@@ -48,7 +53,93 @@ impl Default for Doors {
     }
 }
 
+#[derive(Default)]
+struct Records {
+    doors: BTreeMap<u8, [u8; 12]>,
+    statics: Vec<Option<[u8; 12]>>,
+}
+
+impl Records {
+    fn forget(&mut self, update: &DoorUpdate) {
+        match update {
+            DoorUpdate::RemoveAll => {
+                self.doors.clear();
+                self.statics.clear();
+            }
+            DoorUpdate::Spawn(doors) => {
+                for door in doors {
+                    if door.id == 255 {
+                        self.statics.push(None);
+                    } else {
+                        self.doors.remove(&door.id);
+                    }
+                }
+            }
+            DoorUpdate::Move { .. } => {}
+        }
+    }
+
+    fn received(&mut self, update: &DoorUpdate, tails: Option<&[[u8; 12]]>) {
+        let (DoorUpdate::Spawn(doors), Some(tails)) = (update, tails) else {
+            return;
+        };
+        // The private envelope carries both from one successful validation.
+        // A mismatched internal caller cannot attach a partial observation.
+        if doors.len() != tails.len() {
+            return;
+        }
+        let static_count = doors.iter().filter(|door| door.id == 255).count();
+        let mut next_static = self.statics.len().saturating_sub(static_count);
+        for (door, tail) in doors.iter().zip(tails) {
+            if door.id == 255 {
+                if let Some(slot) = self.statics.get_mut(next_static) {
+                    *slot = Some(*tail);
+                }
+                next_static += 1;
+            } else {
+                self.doors.insert(door.id, *tail);
+            }
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.doors.clear();
+        self.statics.fill(None);
+    }
+}
+
 impl Doors {
+    fn invalidate_records(&mut self, message: &Message) {
+        if matches!(
+            message,
+            Message::ZoneOffer(_)
+                | Message::Handoff(_)
+                | Message::LoggedOut
+                | Message::Unreadable {
+                    part: eq_network_game::message::Part::ZoneOffer
+                        | eq_network_game::message::Part::ZoneAnswer,
+                    ..
+                }
+        ) {
+            self.records.invalidate();
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::client::session) fn received_tail(&self, id: u8) -> Option<[u8; 12]> {
+        self.records.doors.get(&id).copied()
+    }
+
+    #[cfg(test)]
+    pub(in crate::client::session) fn static_tails(&self) -> &[Option<[u8; 12]>] {
+        &self.records.statics
+    }
+
+    #[cfg(test)]
+    pub(in crate::client::session) fn definitions(&self) -> DoorUpdate {
+        self.table.admission()
+    }
+
     /// Offers ordinary hinged doors whose request, motion and guards are read.
     /// Specialized or unknown mechanisms remain definitions without use.
     pub(super) fn eqmac() -> Self {
@@ -63,6 +154,7 @@ impl Doors {
         reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
     )]
     fn apply(&mut self, update: &DoorUpdate, now: Instant, world: &mut World) {
+        self.records.forget(update);
         self.table.apply(update);
         match self.dialect {
             GameDialect::Titanium => {
@@ -289,12 +381,47 @@ fn cursor_item(world: &World) -> Option<HeldItem> {
 const PICK_LOCK: usize = 35;
 
 impl Feature for Doors {
+    fn admit_received(
+        &mut self,
+        message: &Message,
+        tails: Option<&[[u8; 12]]>,
+        world: &mut World,
+        now: Instant,
+    ) -> Result<()> {
+        self.admit(message, world, now)?;
+        if let Message::Event(WorldEvent::Doors(update)) = message {
+            match self.dialect {
+                GameDialect::Titanium => self.records.received(update, tails),
+                GameDialect::EqMac | GameDialect::Rof2 => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn observe_received(
+        &mut self,
+        message: &Message,
+        tails: Option<&[[u8; 12]]>,
+        world: &mut World,
+        out: &mut Out<'_, '_>,
+    ) -> Result<()> {
+        self.observe(message, world, out)?;
+        if let Message::Event(WorldEvent::Doors(update)) = message {
+            match self.dialect {
+                GameDialect::Titanium => self.records.received(update, tails),
+                GameDialect::EqMac | GameDialect::Rof2 => {}
+            }
+        }
+        Ok(())
+    }
+
     fn capabilities(&self) -> Vec<crate::world::Capability> {
         use crate::world::Capability;
         vec![Capability::Doors]
     }
 
     fn admit(&mut self, message: &Message, world: &mut World, now: Instant) -> Result<()> {
+        self.invalidate_records(message);
         if let Message::Event(WorldEvent::Doors(update)) = message {
             self.apply(update, now, world);
         }
@@ -366,6 +493,7 @@ impl Feature for Doors {
         world: &mut World,
         out: &mut Out<'_, '_>,
     ) -> Result<()> {
+        self.invalidate_records(message);
         if let Message::Event(WorldEvent::Doors(update)) = message {
             if matches!(update, DoorUpdate::Spawn(_) | DoorUpdate::RemoveAll) {
                 self.changed_at = out.now;
@@ -373,6 +501,10 @@ impl Feature for Doors {
             self.apply(update, out.now, world);
         }
         Ok(())
+    }
+
+    fn connection_ended(&mut self, _world: &mut World) {
+        self.records.invalidate();
     }
 
     fn tick(&mut self, now: Instant, _world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
