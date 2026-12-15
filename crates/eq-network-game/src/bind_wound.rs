@@ -20,7 +20,7 @@ use std::time::Duration;
 pub enum BandageInput {
     /// A direct assigned skill button, without a cast veto.
     SkillButton,
-    /// A hotbutton, whose independent pending-action check always applies.
+    /// A hotbutton deliberately remains usable during casting.
     Hotbutton,
     /// The `/doability` command, with its active-spell check.
     DoAbility,
@@ -28,23 +28,19 @@ pub enum BandageInput {
 
 impl BandageInput {
     /// The installed string ID for this input's local casting refusal, if any.
-    /// `pending` is the actual pending action, including unrelated requests;
-    /// it is not inferred from `active`. `active` means a valid active spell,
-    /// and `exempt` means only the qualifying class-8 spell exception.
+    /// `active` means a valid active spell. Only the qualifying class-8 spell
+    /// sets `exempt`. The host checks unrelated pending requests separately.
     /// Other readiness, inventory and session checks remain independent.
     #[must_use]
     pub const fn cast_refusal(
         self,
         options: crate::spells::CastingOptions,
-        pending: bool,
         active: bool,
         exempt: bool,
     ) -> Option<u32> {
         match self {
-            Self::SkillButton => None,
-            Self::Hotbutton if pending => Some(12084),
-            Self::DoAbility if active && !exempt && options.holds_courtesy(active) => Some(12938),
-            Self::Hotbutton | Self::DoAbility => None,
+            Self::DoAbility if !exempt && options.holds_courtesy(active) => Some(12938),
+            Self::SkillButton | Self::Hotbutton | Self::DoAbility => None,
         }
     }
 }
@@ -198,34 +194,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn input_origins_keep_pending_active_exemption_and_option_distinct() {
-        // All pending/active/exemption combinations. These expected IDs are
-        // input-specific; a pending request need not be a casting spell.
+    fn input_origins_keep_hotbuttons_available_and_only_gate_doability() {
         let cases = [
-            (false, false, false, None, None),
-            (false, false, true, None, None),
-            (false, true, false, None, Some(12938)),
-            (false, true, true, None, None),
-            (true, false, false, Some(12084), None),
-            (true, false, true, Some(12084), None),
-            (true, true, false, Some(12084), Some(12938)),
-            (true, true, true, Some(12084), None),
+            (false, false, None),
+            (false, true, None),
+            (true, false, Some(12938)),
+            (true, true, None),
         ];
         for enabled in [false, true] {
             let options = crate::spells::CastingOptions {
                 act_while_casting: enabled,
             };
-            for (pending, active, exempt, hotbutton, command) in cases {
+            for (active, exempt, command) in cases {
                 assert_eq!(
-                    BandageInput::SkillButton.cast_refusal(options, pending, active, exempt),
+                    BandageInput::SkillButton.cast_refusal(options, active, exempt),
                     None
                 );
                 assert_eq!(
-                    BandageInput::Hotbutton.cast_refusal(options, pending, active, exempt),
-                    hotbutton
+                    BandageInput::Hotbutton.cast_refusal(options, active, exempt),
+                    None
                 );
                 assert_eq!(
-                    BandageInput::DoAbility.cast_refusal(options, pending, active, exempt),
+                    BandageInput::DoAbility.cast_refusal(options, active, exempt),
                     if enabled { None } else { command }
                 );
             }

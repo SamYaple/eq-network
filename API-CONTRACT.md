@@ -3535,13 +3535,13 @@ Existing song rules and independent pending requests remain separate.
 ### Bandaging input origin
 
 `bind_wound::BandageInput::{SkillButton, Hotbutton, DoAbility}` provides one pure
-`cast_refusal(options, pending, active, exempt)` gate for the host before common
-dispatch. A direct skill button has no cast veto. A hotbutton refuses an actual
-pending action with string ID12084 under either option, including unrelated
-pending work even for an exempt spell. `/doability` refuses an active non-exempt
-spell with ID12938 unless the applied option releases the courtesy check.
-`pending` and `active` are separate received/request state facts; the exception
-is only the qualifying class-8 spell, not a broad Bard or role flag.
+`cast_refusal(options, active, exempt)` gate for the host before common dispatch.
+A direct skill button has no cast veto. Hotbuttons deliberately remain available
+during casting under either option, a departure from Titanium. Each action
+still applies its own restrictions. The host checks unrelated pending requests
+separately. `/doability` refuses an active non-exempt spell with string ID 12938
+unless the applied option releases the courtesy check. Only the qualifying
+class-8 spell receives the exemption.
 
 The common SDK Bind Wound request needs Inventory only because it has no input
 origin. This does not waive stock, readiness, range, session or server checks,
