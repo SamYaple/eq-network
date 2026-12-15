@@ -58,7 +58,7 @@ Twelve more follow those, on the same terms:
 | `Inspect(Stamped<inspection::InspectCommand>)` | `Player`, `Spawn`, `SetNote` |
 | `Who(Stamped<who::WhoCommand>)` | `Friends`, `All` |
 | `Name(Stamped<names::NameCommand>)` | `RequestTitles`, `SetTitle`, `SetSurname` |
-| `Casting(Stamped<spells::CastCommand>)` | `Spell`, `StopSong`, `Stop`, `Discipline`, `AskDisciplineReuse`, `KnightAbility` |
+| `Casting(Stamped<spells::CastCommand>)` | `Spell`, `StopSong`, `Stop`, `Discipline`, `AskDisciplineReuse`, `KnightAbility`, `SetOptions` |
 | `Container(Stamped<tradeskills::ContainerCommand>)` | `Open`, `Close`, `Combine` |
 | `Poison(Stamped<poisons::PoisonCommand>)` | `Apply`, `Wait` |
 | `Consent(Stamped<confirmations::ConsentCommand>)` | `Sacrifice`, `Translocate` |
@@ -3493,3 +3493,31 @@ remains separate. A request is not guaranteed to be visual-only on every
 EQEmu deployment: when Find pathing is disabled and Bazaar trader warp is
 enabled, server code can warp the requester to a trader/buyer. Those effective
 server rules and attended compatibility remain unverified here.
+
+## Local casting action policy
+
+`spells::CastCommand::SetOptions { act_while_casting }` changes only the current
+admission's local policy. It is stamped, age-exempt and requires the existing
+`GameplayDepartures` offering. It sends no packet and is not a server permission.
+Every new admission starts with `spells::CastingOptions::default()` (off); a host
+that persists the user's choice reapplies it after checking that offering.
+
+The single session action table distinguishes mandatory `Casting` restrictions
+from optional `CastingCourtesy` restrictions. Enabling the option releases only
+the latter: memorization, scribing, Bind Wound, cursor ground drop, bandolier save
+and swap, book reading, and opening or taking from loot. Another cast, item use,
+strikes, ranged attacks and non-cursor inventory moves retain their cast gate.
+Independent inventory, book, pending-request, admission and capability checks
+are unchanged. Bard song eligibility is unchanged under both settings, including
+book reading and looting that previously needed no cast resource.
+
+Book-slot swap and confirmed deletion do not wait on casting under either
+setting; they retain their ordinary eligibility checks. Gem forgetting keeps
+its independent pending-cast gate. There is no gem-exchange command or automatic
+retry queue. A refused press is discarded; changing options never retries it.
+
+Host-side UI-only restrictions use `CastingOptions::holds_courtesy(cast_held)`
+with the host's current ordinary cast hold. Existing song rules and independent
+pending requests remain separate. This helper does not alter tracking, target
+selection or any server authority; a Raid-origin target restriction must not
+be applied to every ordinary target command.

@@ -142,7 +142,10 @@ impl CastGuard {
     /// movement and posture interruption stay available.
     #[cfg(test)]
     pub fn blocks(&self, command: &ClientCommand) -> bool {
-        self.active() && super::actions::needs(command).contains(&super::actions::Resource::Casting)
+        self.active()
+            && super::actions::needs(command)
+                .iter()
+                .any(|resource| matches!(resource, Resource::Casting | Resource::CastingCourtesy))
     }
 
     /// A duration reaching zero does not authorize another cast: await a server result.
@@ -357,6 +360,7 @@ const SONG_CAST_MS: u32 = 100;
 #[derive(Default)]
 pub(super) struct Casting {
     guard: CastGuard,
+    options: eq_network_game::spells::CastingOptions,
     song: Option<Song>,
     /// The program's item-cast flag (+0x104c, read R49-21e): an item cast
     /// of over 100 ms is in flight. Under the Titanium rules, the server's
@@ -1140,7 +1144,12 @@ impl Feature for Casting {
         } else {
             hold
         };
-        std::iter::once(cast).chain(pending).collect()
+        let courtesy = (cast.0 == Resource::Casting && self.options.holds_courtesy(true))
+            .then_some((Resource::CastingCourtesy, hold.1));
+        std::iter::once(cast)
+            .chain(courtesy)
+            .chain(pending)
+            .collect()
     }
 
     fn owns(&self, command: &ClientCommand) -> bool {
@@ -1207,6 +1216,13 @@ impl Feature for Casting {
         out: &mut Out<'_, '_>,
     ) -> Handled {
         let handled = match command {
+            ClientCommand::Casting(Stamped {
+                command: CastCommand::SetOptions { act_while_casting },
+                ..
+            }) => {
+                self.options.act_while_casting = *act_while_casting;
+                return Ok(());
+            }
             ClientCommand::Casting(Stamped {
                 command: CastCommand::StopSong,
                 ..

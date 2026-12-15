@@ -271,8 +271,8 @@ pub(super) trait ServerType: Sync {
     }
 
     /// Whether this server policy offers the explicit gameplay departures
-    /// ([`crate::world::Capability::GameplayDepartures`]: movement and memorization
-    /// options the official client never takes). Every checked server type
+    /// ([`crate::world::Capability::GameplayDepartures`]: movement, memorization
+    /// and casting options the official client never takes). Every checked server type
     /// offers them while the owner tests them (2026-11-06); a departure on a
     /// public server is faster or more permissive than the official client,
     /// so narrowing this to the player's own servers is one override here,

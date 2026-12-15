@@ -654,7 +654,7 @@ pub enum Capability {
     /// Explicit cancellation of an ordinary beneficial buff.
     CancellingBuffs,
     /// Opt-in gameplay departures from the official client (movement and
-    /// memorization options), offered only where the server type permits
+    /// memorization and casting options), offered only where the server type permits
     /// them; a public server lists it only while the owner tests them.
     GameplayDepartures,
     /// Firing a bow or throwing a weapon once at the current target.

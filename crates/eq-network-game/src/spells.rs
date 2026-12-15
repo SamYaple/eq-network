@@ -696,11 +696,36 @@ impl SpellbookCommand {
     }
 }
 
+/// Explicit local departures from the ordinary casting action restrictions.
+/// A new zone admission starts with every option disabled. Hosts persist their
+/// own choice and resend it only when gameplay departures are offered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct CastingOptions {
+    /// Let designated non-casting actions start during an ordinary cast.
+    /// This does not authorize another cast, inventory moves, or server outcomes.
+    pub act_while_casting: bool,
+}
+
+impl CastingOptions {
+    /// Whether an ordinary cast still holds the optional action restrictions.
+    /// Song eligibility and independent pending requests are judged separately.
+    #[must_use]
+    pub const fn holds_courtesy(self, cast_held: bool) -> bool {
+        cast_held && !self.act_while_casting
+    }
+}
+
 /// What the player casts or stops casting. Each arrives under one
 /// [`Stamp`](crate::stamp::Stamp) in a [`Stamped`](crate::stamp::Stamped)
-/// envelope, and each grows stale with age.
+/// envelope. Options do not expire with age; every command still names its admission.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CastCommand {
+    /// Set this admission's local casting policy; never sends a packet.
+    /// Requires [`crate::world::Capability::GameplayDepartures`].
+    SetOptions {
+        /// Permit only the designated client-side actions during an ordinary cast.
+        act_while_casting: bool,
+    },
     /// Cast a memorized spell; the server decides completion and resource use.
     Spell {
         /// Zero-based memorized slot, 0 through 7.
@@ -753,10 +778,25 @@ pub enum CastCommand {
 }
 
 impl CastCommand {
+    /// Whether the command grows stale with age; options still require this admission.
+    #[must_use]
+    pub const fn expires(&self) -> bool {
+        match self {
+            Self::SetOptions { .. } => false,
+            Self::Spell { .. }
+            | Self::StopSong
+            | Self::Stop
+            | Self::Discipline { .. }
+            | Self::AskDisciplineReuse
+            | Self::KnightAbility { .. } => true,
+        }
+    }
+
     /// The command's name, without any payload, for diagnostics.
     #[must_use]
     pub const fn name(&self) -> &'static str {
         match self {
+            Self::SetOptions { .. } => "SetCastingOptions",
             Self::Spell { .. } => "CastSpell",
             Self::StopSong => "StopSong",
             Self::Stop => "StopCasting",

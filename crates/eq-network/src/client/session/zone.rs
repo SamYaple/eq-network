@@ -43,7 +43,7 @@ struct Features {
     /// Whether the server type takes a server filter change mid-zone.
     server_filters_at_once: bool,
     /// Whether the server type offers the explicit gameplay departures
-    /// (movement and memorization options). Every server type offers them
+    /// (movement, memorization and casting options). Every server type offers them
     /// while the owner tests them; public parity needs them withheld on
     /// P99, Quarm and TAKP again before a release.
     gameplay_departures: bool,
@@ -208,6 +208,9 @@ impl Features {
             command,
             ClientCommand::Motion(Stamped {
                 command: MotionCommand::Options { .. },
+                ..
+            }) | ClientCommand::Casting(Stamped {
+                command: eq_network_game::spells::CastCommand::SetOptions { .. },
                 ..
             }) | ClientCommand::Spellbook(Stamped {
                 command: SpellbookCommand::SetOptions { .. },
@@ -1208,6 +1211,10 @@ mod pacing;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "casting_options_session_tests.rs"]
+mod casting_options_tests;
 
 #[cfg(test)]
 mod eqmac_tests;

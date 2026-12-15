@@ -322,7 +322,10 @@ fn a_save_waits_for_a_known_inventory() {
     // A cast or a move in flight holds the save before it reaches here.
     assert_eq!(
         actions::needs(&save(0, "A")),
-        [actions::Resource::Casting, actions::Resource::Inventory]
+        [
+            actions::Resource::CastingCourtesy,
+            actions::Resource::Inventory
+        ]
     );
     for command in [clear(0), set_belt(0, 1), clear_belt(0)] {
         assert_eq!(actions::needs(&command), [], "{command:?}");
@@ -548,7 +551,7 @@ fn a_swap_waits_for_a_merchant_trade_or_container_and_the_mirrors_refusals() {
     assert_eq!(
         actions::needs(&swap(0)),
         [
-            actions::Resource::Casting,
+            actions::Resource::CastingCourtesy,
             actions::Resource::Inventory,
             actions::Resource::CursorAndStation,
             actions::Resource::Shopping,

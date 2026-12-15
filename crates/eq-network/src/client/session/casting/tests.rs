@@ -657,16 +657,6 @@ fn confirmed_cast_blocks_spell_commands_but_allows_ducking_and_targeting() {
                 session_id: 1,
                 created,
             }
-            .on(SpellbookCommand::Delete {
-                slot: 0,
-                spell_id: 73,
-            }),
-        ),
-        ClientCommand::Spellbook(
-            Stamp {
-                session_id: 1,
-                created,
-            }
             .on(SpellbookCommand::Scribe {
                 revision: 0,
                 slot: 0,

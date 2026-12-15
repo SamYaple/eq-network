@@ -519,6 +519,10 @@ impl GameCommand {
                 command: MotionCommand::Options { .. },
                 ..
             })
+            | Self::Casting(Stamped {
+                command: CastCommand::SetOptions { .. },
+                ..
+            })
             | Self::Spellbook(Stamped {
                 command: SpellbookCommand::SetOptions { .. },
                 ..
@@ -931,7 +935,7 @@ impl GameCommand {
             Self::Combat(stamped) => Some(stamped.stamp.created),
             Self::Poison(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Container(stamped) => Some(stamped.stamp.created),
-            Self::Casting(stamped) => Some(stamped.stamp.created),
+            Self::Casting(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Inspect(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Duel(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Coins(stamped) => stale(stamped.command.expires(), stamped.stamp),
@@ -1216,6 +1220,7 @@ pub fn encode(
         | GameCommand::Casting(Stamped {
             command:
                 CastCommand::KnightAbility { .. }
+                | CastCommand::SetOptions { .. }
                 | CastCommand::AskDisciplineReuse
                 | CastCommand::Discipline { .. }
                 | CastCommand::StopSong
