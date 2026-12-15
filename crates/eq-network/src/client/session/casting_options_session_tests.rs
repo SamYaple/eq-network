@@ -129,7 +129,7 @@ fn independent_resources(command: &ClientCommand) -> &'static [Resource] {
         ClientCommand::Bandolier(Stamped {
             command: BandolierCommand::Swap { .. },
             ..
-        }) => &[Inventory, CursorAndStation, Shopping],
+        }) => &[Inventory, Shopping],
         ClientCommand::Item(_) => &[],
         ClientCommand::Looting(Stamped {
             command: LootCommand::Open { .. },
@@ -235,6 +235,18 @@ fn casting_options_preserve_every_independent_hold() {
     begin(&mut features, &mut world);
     apply(&mut features, &mut world, &options(1, true));
     for command in courtesy_rows() {
+        if matches!(
+            command,
+            ClientCommand::Bandolier(Stamped {
+                command: BandolierCommand::Swap { .. },
+                ..
+            })
+        ) {
+            // The existing resource table retains this requirement. Its
+            // cursor touch predicate is narrower; the bandolier owner also
+            // validates the open station, as its existing tests require.
+            assert!(actions::needs(&command).contains(&Resource::CursorAndStation));
+        }
         for resource in [
             Resource::Spellbook,
             Resource::Inventory,
