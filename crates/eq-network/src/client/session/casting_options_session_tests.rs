@@ -76,7 +76,10 @@ fn begin(features: &mut Features, world: &mut World) {
         )
     });
     output.result.unwrap();
-    assert!(output.sent.is_empty());
+    assert_eq!(
+        output.sent,
+        [] as [eq_network_game::command::EncodedCommand; 0]
+    );
 }
 
 fn courtesy_rows() -> Vec<ClientCommand> {
@@ -361,7 +364,10 @@ fn casting_option_is_local_scoped_capability_gated_and_not_a_retry_queue() {
     apply(&mut features, &mut world, &option);
     let output = testing::run(|out| features.tick(out.now, &mut world, out));
     output.result.unwrap();
-    assert!(output.sent.is_empty());
+    assert_eq!(
+        output.sent,
+        [] as [eq_network_game::command::EncodedCommand; 0]
+    );
     assert!(held(&features, &world).conflict(&candidate).is_none());
     // A fresh admission constructs default options, rather than inheriting a choice.
     let (mut fresh, mut fresh_world) = fixture(false);
@@ -383,8 +389,11 @@ fn casting_option_uses_existing_gameplay_departure_offerings_on_every_dialect() 
         ServerProtocol::Quarm,
         ServerProtocol::EqEmuRof2,
     ] {
-        let mut features =
-            Features::new(servers::server_type(protocol), "Tester", Default::default());
+        let mut features = Features::new(
+            servers::server_type(protocol),
+            "Tester",
+            eq_network_game::food::AutoEat::default(),
+        );
         let (_, world) = fixture(false);
         let option = options(1, true);
         let offered = features
@@ -420,7 +429,10 @@ fn changing_casting_options_preserves_the_pending_cast_without_transitions_or_pa
             apply_commands_now(&[options(1, enabled)], &mut features, &mut world, out, true)
         });
         output.result.unwrap();
-        assert!(output.sent.is_empty());
+        assert_eq!(
+            output.sent,
+            [] as [eq_network_game::command::EncodedCommand; 0]
+        );
         assert!(
             matches!(output.events.as_slice(), [ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
             session_id: 1, event: eq_network_game::spells::CastAnswer::OptionsApplied { request_id: 1, options },
@@ -522,7 +534,10 @@ fn applied(
         apply_commands_now(std::slice::from_ref(command), features, world, out, true)
     });
     output.result.unwrap();
-    assert!(output.sent.is_empty());
+    assert_eq!(
+        output.sent,
+        [] as [eq_network_game::command::EncodedCommand; 0]
+    );
     assert!(
         matches!(output.events.as_slice(), [ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
         session_id: 1,
@@ -544,7 +559,10 @@ fn refused(
         apply_commands_now(std::slice::from_ref(command), features, world, out, true)
     });
     output.result.unwrap();
-    assert!(output.sent.is_empty());
+    assert_eq!(
+        output.sent,
+        [] as [eq_network_game::command::EncodedCommand; 0]
+    );
     assert!(
         matches!(output.events.as_slice(), [
         ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
