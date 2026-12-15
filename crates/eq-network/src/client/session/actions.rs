@@ -295,7 +295,9 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         // `EQEmu` ignores a strike during a cast. A Bard's song holds
         // `Song` instead, which a strike passes (R49-21d).
         ClientCommand::Skill(Stamped { command: SkillCommand::Use { ability, .. }, .. }) => match ability {
-            Ability::BindWound => &[CastingCourtesy, Inventory],
+            // Input-specific cast restrictions run in the host before this
+            // common request; a direct skill button has no cast veto.
+            Ability::BindWound => &[Inventory],
             ability if ability.strikes() => &[Casting],
             _ => &[],
         },

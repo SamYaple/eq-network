@@ -80,7 +80,7 @@ fn begin(features: &mut Features, world: &mut World) {
 }
 
 fn courtesy_rows() -> Vec<ClientCommand> {
-    let mut rows: Vec<_> = super::tests::zone_commands()
+    let rows: Vec<_> = super::tests::zone_commands()
         .into_iter()
         .filter(|command| {
             matches!(
@@ -98,12 +98,7 @@ fn courtesy_rows() -> Vec<ClientCommand> {
             )
         })
         .collect();
-    rows.push(ClientCommand::Skill(Stamp::now(1).on(SkillCommand::Use {
-        ability: Ability::BindWound,
-        target: None,
-        in_liquid: false,
-    })));
-    assert_eq!(rows.len(), 6, "each designated row must be covered");
+    assert_eq!(rows.len(), 5, "each designated row must be covered");
     rows
 }
 
@@ -121,8 +116,7 @@ fn independent_resources(command: &ClientCommand) -> &'static [Resource] {
         ClientCommand::Bandolier(Stamped {
             command: BandolierCommand::Save { .. },
             ..
-        })
-        | ClientCommand::Skill(_) => &[Inventory],
+        }) => &[Inventory],
         ClientCommand::Bandolier(Stamped {
             command: BandolierCommand::Swap { .. },
             ..
@@ -616,5 +610,30 @@ fn casting_option_refusals_keep_the_prior_choice_and_the_request_admission() {
     *world.admitted.write(&OWNER) = Some(Instant::now());
     for command in courtesy_rows() {
         assert!(held(&features, &world).conflict(&command).is_none());
+    }
+}
+
+#[test]
+fn common_bandage_request_keeps_inventory_checks_without_guessing_input_origin() {
+    let bandage = ClientCommand::Skill(Stamp::now(1).on(SkillCommand::Use {
+        ability: Ability::BindWound,
+        target: None,
+        in_liquid: false,
+    }));
+    assert_eq!(actions::needs(&bandage), [Resource::Inventory]);
+    for bard in [false, true] {
+        let (mut features, mut world) = fixture(bard);
+        begin(&mut features, &mut world);
+        for enabled in [false, true] {
+            apply(&mut features, &mut world, &options(1, enabled));
+            assert!(held(&features, &world).conflict(&bandage).is_none());
+            assert!(Held::new(vec![(Resource::PendingCast, "pending")])
+                .conflict(&bandage)
+                .is_none());
+            assert_eq!(
+                Held::new(vec![(Resource::Inventory, "inventory")]).conflict(&bandage),
+                Some("inventory")
+            );
+        }
     }
 }

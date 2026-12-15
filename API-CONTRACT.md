@@ -3512,8 +3512,8 @@ not server acknowledgments or cast transitions.
 
 The single session action table distinguishes mandatory `Casting` restrictions
 from optional `CastingCourtesy` restrictions. The opt-in releases only the latter
-after an ordinary cast is acknowledged: memorization, scribing, Bind Wound,
-cursor ground drop, and bandolier save and swap. An unacknowledged cast request
+after an ordinary cast is acknowledged: memorization, scribing, cursor ground
+drop, and bandolier save and swap. An unacknowledged cast request
 still holds the prior restrictions independently of the option. Another cast,
 item use, strikes, ranged attacks and non-cursor inventory moves retain their
 cast gate. Independent inventory, book, pending-request, admission and capability
@@ -3530,3 +3530,19 @@ book reading, /loot, right-click loot and Raid-origin targets require host input
 provenance; their general SDK commands retain their prior needs. The option must
 not restrict unrelated left-click, auto-loot, ordinary target or direct SDK input.
 Existing song rules and independent pending requests remain separate.
+
+
+### Bandaging input origin
+
+`bind_wound::BandageInput::{SkillButton, Hotbutton, DoAbility}` provides one pure
+`cast_refusal(options, pending, active, exempt)` gate for the host before common
+dispatch. A direct skill button has no cast veto. A hotbutton refuses an actual
+pending action with string ID12084 under either option, including unrelated
+pending work even for an exempt spell. `/doability` refuses an active non-exempt
+spell with ID12938 unless the applied option releases the courtesy check.
+`pending` and `active` are separate received/request state facts; the exception
+is only the qualifying class-8 spell, not a broad Bard or role flag.
+
+The common SDK Bind Wound request needs Inventory only because it has no input
+origin. This does not waive stock, readiness, range, session or server checks,
+and does not change any other skill's casting rules. No new wire command is added.
