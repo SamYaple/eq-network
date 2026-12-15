@@ -185,6 +185,31 @@ fn jump() -> ClientCommand {
 }
 
 #[test]
+fn a_bandage_refuses_the_step_and_jump_without_standing_until_released() {
+    let (mut world, mut motion) = admitted(TITANIUM, PostureState::Bandaging);
+    let later = Instant::now() + Duration::from_millis(250);
+    let step = forward(TITANIUM, &mut world, 1.0, later);
+    step.result.unwrap();
+    assert!(refused(&step.events));
+    assert_eq!(step.sent, []);
+    let launch = testing::run_on(TITANIUM, |out| motion.handle(&jump(), &mut world, out));
+    launch.result.unwrap();
+    assert_eq!(launch.sent, []);
+    assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
+    assert!(world.body.position().is_some_and(|at| close(at.x, 0.0)));
+    world.posture.observed(PostureState::Standing);
+    let step = forward(
+        TITANIUM,
+        &mut world,
+        1.0,
+        later + Duration::from_millis(250),
+    );
+    step.result.unwrap();
+    assert!(!refused(&step.events));
+    assert!(world.body.position().is_some_and(|at| close(at.x, 1.0)));
+}
+
+#[test]
 fn titanium_moves_a_ducking_player_ducked_at_the_sneaking_speed() {
     let (mut world, mut motion) = admitted(TITANIUM, PostureState::Ducking);
     // The grant follows the duck at the next tick, before any move.

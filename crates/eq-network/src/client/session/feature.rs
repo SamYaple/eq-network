@@ -948,6 +948,18 @@ pub(super) mod testing {
     use crate::client::{ClientConfig, ClientEvent};
     use std::time::Instant;
 
+    /// The local actor's kneel, independent of the recipient of the bandage.
+    pub(in crate::client::session) fn bandage_kneel() -> EncodedCommand {
+        eq_network_game::request::titanium(
+            &eq_network_game::request::Request::BandagePosture,
+            eq_network_game::request::Sender {
+                name: "Tester",
+                spawn_id: Some(7),
+            },
+        )
+        .unwrap()
+    }
+
     /// A sink that keeps what features send, reliably or not.
     #[derive(Default)]
     struct Recorder {

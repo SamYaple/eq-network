@@ -381,6 +381,158 @@ fn a_bandaging_holds_the_next_until_it_ends() {
     assert_eq!(outcome.sent, [bind_wound::encode(7)]);
 }
 
+fn reply_to_bandage(
+    abilities: &mut Abilities,
+    world: &mut World,
+    update: BindWoundUpdate,
+) -> testing::Outcome<Result<()>> {
+    let message = Message::Event(WorldEvent::BindWound(update));
+    testing::run(|out| abilities.observe(&message, world, out))
+}
+
+#[test]
+fn titanium_bandages_then_kneels_and_stands_once_on_each_terminal_reply() {
+    use eq_network_game::command::{titanium_posture, Posture};
+    let kneel = testing::bandage_kneel();
+    assert_eq!(kneel.opcode, 0x7c32);
+    assert_eq!(kneel.body, [7, 0, 14, 0, 105, 0, 0, 0]);
+    for ending in [
+        BindWoundUpdate::Ended(BindWoundEnd::Complete),
+        BindWoundUpdate::Ended(BindWoundEnd::Died),
+        BindWoundUpdate::Ended(BindWoundEnd::Left),
+        BindWoundUpdate::Ended(BindWoundEnd::TheyMoved),
+        BindWoundUpdate::Ended(BindWoundEnd::YouMoved),
+        BindWoundUpdate::Released,
+    ] {
+        let mut abilities = Abilities::default();
+        let mut world = bandager();
+        world.posture.observed(PostureState::Standing);
+        *world.target = Target::from(46);
+        let now = Instant::now();
+        let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
+        start.result.unwrap();
+        assert_eq!(start.sent, [bind_wound::encode(46), kneel.clone()]);
+        assert!(start.events.iter().any(|event| matches!(
+            event,
+            ClientEvent::World(WorldEvent::Posture {
+                spawn_id: 7,
+                posture: PostureState::Bandaging
+            })
+        )));
+        // A repeated appearance gives no new reason for the kneel.
+        world.posture.observed(PostureState::from(105));
+        for update in [BindWoundUpdate::Bandaged, BindWoundUpdate::Unlocked] {
+            let still = reply_to_bandage(&mut abilities, &mut world, update);
+            still.result.unwrap();
+            assert_eq!(still.sent, []);
+            assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
+        }
+        let result = reply_to_bandage(&mut abilities, &mut world, ending.clone());
+        result.result.unwrap();
+        assert_eq!(
+            result.sent,
+            [titanium_posture(7, Posture::Standing).unwrap()]
+        );
+        assert_eq!(world.posture.current(), Some(PostureState::Standing));
+        let repeat = reply_to_bandage(&mut abilities, &mut world, ending);
+        repeat.result.unwrap();
+        assert_eq!(repeat.sent, []);
+    }
+}
+
+#[test]
+fn a_seated_or_opted_out_bandager_never_sends_a_posture() {
+    use eq_network_game::movement::{MotionSession, MovementOptions, PostureOptions};
+    for (stance, skip) in [
+        (PostureState::Sitting, false),
+        (PostureState::Sitting, true),
+        (PostureState::Standing, true),
+    ] {
+        let now = Instant::now();
+        let mut world = bandager();
+        let mut motion =
+            MotionSession::new(world.session_id(), 7, Position::default(), now).unwrap();
+        motion
+            .set_options(
+                MovementOptions {
+                    posture: PostureOptions {
+                        bandage_standing: skip,
+                        ..PostureOptions::default()
+                    },
+                    ..MovementOptions::default()
+                },
+                now,
+            )
+            .unwrap();
+        world.body.admit(motion);
+        world.posture.observed(stance);
+        let mut abilities = Abilities::default();
+        let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
+        start.result.unwrap();
+        assert_eq!(start.sent, [bind_wound::encode(7)]);
+        assert!(abilities.waiting(Ability::BindWound, now));
+        let end = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
+        end.result.unwrap();
+        assert_eq!(end.sent, []);
+        assert_eq!(world.posture.current(), Some(stance));
+    }
+}
+
+#[test]
+fn a_bandage_kneel_survives_damage_and_expires_after_twelve_seconds() {
+    use eq_network_game::command::{titanium_posture, Posture};
+    let mut world = bandager();
+    world.posture.observed(PostureState::Standing);
+    let now = Instant::now();
+    let mut abilities = Abilities::default();
+    let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
+    start.result.unwrap();
+    assert_eq!(
+        start.sent,
+        [bind_wound::encode(7), testing::bandage_kneel()]
+    );
+    let still = testing::run(|out| {
+        super::super::posture::stand_for_own_damage(1, &mut world, out)?;
+        abilities.tick(now + Duration::from_millis(11_999), &mut world, out)
+    });
+    still.result.unwrap();
+    assert_eq!(still.sent, []);
+    assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
+    let end = testing::run(|out| abilities.tick(now + Duration::from_secs(12), &mut world, out));
+    end.result.unwrap();
+    assert_eq!(end.sent, [titanium_posture(7, Posture::Standing).unwrap()]);
+    let late = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
+    late.result.unwrap();
+    assert_eq!(late.sent, []);
+}
+
+#[test]
+fn a_bandage_reply_does_not_stand_a_new_posture_or_another_player() {
+    for replaced in [false, true] {
+        let mut abilities = Abilities::default();
+        let mut world = bandager();
+        world.posture.observed(PostureState::Standing);
+        let start = try_ability(
+            &mut abilities,
+            &mut world,
+            Ability::BindWound,
+            Instant::now(),
+        );
+        start.result.unwrap();
+        if replaced {
+            *world.own_spawn = Some(46);
+        } else {
+            world.posture.observed(PostureState::Sitting);
+            world.posture.observed(PostureState::Looting);
+        }
+        assert!(abilities.bandaging.is_some());
+        let end = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
+        end.result.unwrap();
+        assert_eq!(end.sent, []);
+        assert_eq!(abilities.bandaging.is_some(), replaced);
+    }
+}
+
 #[test]
 fn self_bandage_waits_eleven_seconds_after_a_terminal_reply() {
     let now = Instant::now();
@@ -393,7 +545,10 @@ fn self_bandage_waits_eleven_seconds_after_a_terminal_reply() {
     let mut abilities = Abilities::with_self_bandage(&Ability::ALL);
     let attempt = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
     attempt.result.unwrap();
-    assert_eq!(attempt.sent, [bind_wound::encode(7)]);
+    assert_eq!(
+        attempt.sent,
+        [bind_wound::encode(7), testing::bandage_kneel()]
+    );
     let stock = world.inventory.items().values().cloned().collect();
     let ended = BindWoundUpdate::Ended(BindWoundEnd::YouMoved);
     testing::run(|out| {
@@ -430,7 +585,10 @@ fn self_bandage_waits_eleven_seconds_after_a_terminal_reply() {
     let ready = now + Duration::from_secs(11);
     let again = try_ability(&mut abilities, &mut world, Ability::BindWound, ready);
     again.result.unwrap();
-    assert_eq!(again.sent, [bind_wound::encode(7)]);
+    assert_eq!(
+        again.sent,
+        [bind_wound::encode(7), testing::bandage_kneel()]
+    );
 }
 
 #[test]
@@ -443,7 +601,10 @@ fn self_bandage_expiry_keeps_result_ownership_after_stock_recovers() {
     let mut abilities = Abilities::with_self_bandage(&Ability::ALL);
     let attempt = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
     attempt.result.unwrap();
-    assert_eq!(attempt.sent, [bind_wound::encode(7)]);
+    assert_eq!(
+        attempt.sent,
+        [bind_wound::encode(7), testing::bandage_kneel()]
+    );
 
     let ready = now + Duration::from_secs(13);
     testing::run(|out| {
@@ -476,7 +637,10 @@ fn self_bandage_expiry_keeps_result_ownership_after_stock_recovers() {
     .unwrap();
     let retry = try_ability(&mut abilities, &mut world, Ability::BindWound, ready);
     retry.result.unwrap();
-    assert_eq!(retry.sent, [bind_wound::encode(7)]);
+    assert_eq!(
+        retry.sent,
+        [bind_wound::encode(7), testing::bandage_kneel()]
+    );
 }
 
 #[test]

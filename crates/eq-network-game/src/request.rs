@@ -60,6 +60,8 @@ pub enum Request {
     /// Lie down for a feign attempt, as the press does before the feign
     /// request; this does not assert success.
     FeignDeathPosture,
+    /// Kneel after a standing player's Titanium Bind Wound request.
+    BandagePosture,
     /// Start the server's camp timer.
     Camp,
     /// Log the camped character out.
@@ -949,6 +951,7 @@ pub fn titanium(request: &Request, sender: Sender<'_>) -> Result<EncodedCommand>
         | Request::DropInvisibility(_)
         | Request::BledOut { .. } => anyhow::bail!("the Titanium client cannot send {request:?}"),
         Request::FeignDeathPosture => crate::feign::titanium_posture(sender.spawn())?,
+        Request::BandagePosture => command::titanium_stance(sender.spawn(), 105)?,
         Request::StopSong => spells::titanium_stop_song(),
         Request::Memorize { gem, spell_id } => spells::titanium_memorize(*gem, *spell_id),
         Request::Forget { gem, spell_id } => spells::titanium_forget(*gem, *spell_id),

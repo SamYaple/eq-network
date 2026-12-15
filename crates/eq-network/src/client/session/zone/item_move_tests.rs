@@ -336,7 +336,8 @@ fn p99_bandage_result_or_expiry_releases_unrelated_moves_but_keeps_stock_uncerta
             apply_commands_now(&[attempt], &mut features, &mut world, out, true)
         });
         sent.result.unwrap();
-        assert_eq!(sent.sent, [bind_wound::encode(7)]);
+        assert_eq!(sent.sent, [bind_wound::encode(7), testing::bandage_kneel()]);
+        assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
         assert!(world.inventory.bandage_stock_pending());
         let unrelated_move = command(&world, 24, 30, MoveQuantity::Whole);
         assert_eq!(
@@ -377,6 +378,7 @@ fn p99_bandage_result_or_expiry_releases_unrelated_moves_but_keeps_stock_uncerta
             }
         });
         retired.result.unwrap();
+        assert_eq!(world.posture.current(), Some(PostureState::Standing));
         let expired = retired.events.iter().find_map(|event| match event {
             ClientEvent::World(WorldEvent::BindWound(
                 bind_wound::BindWoundUpdate::Unconfirmed { stock_uncertain },
@@ -509,7 +511,8 @@ fn p99_one_bandage_decrease_settles_every_carried_stack() {
         apply_commands_now(&[attempt], &mut features, &mut world, out, true)
     });
     sent.result.unwrap();
-    assert_eq!(sent.sent, [bind_wound::encode(7)]);
+    assert_eq!(sent.sent, [bind_wound::encode(7), testing::bandage_kneel()]);
+    assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
     assert!(world.inventory.bandage_stock_pending());
 
     let mut deletion = 14_i32.to_le_bytes().to_vec();

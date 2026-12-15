@@ -39,11 +39,18 @@ pub(super) struct Abilities {
     /// Set only by the server's own appearance or cancellation.
     sneaking: bool,
     self_bandage: Option<self_bandage::SelfBandage>,
+    /// The same result window bounds the kneel and any stock wait.
+    bandaging: Option<Bandaging>,
     /// Until when the player is fishing, by the Titanium program's own
     /// two-second flag, apart from Fishing's recovery (read R14 section 4).
     fishing_until: Option<Instant>,
     /// Outstanding Titanium Begging and Pick Pockets requests in this admission.
     pending_asks: u32,
+}
+
+struct Bandaging {
+    actor: u16,
+    expires: Instant,
 }
 
 impl Default for Abilities {
@@ -190,6 +197,7 @@ impl Abilities {
             ready: BTreeMap::new(),
             sneaking: false,
             self_bandage: None,
+            bandaging: None,
             fishing_until: None,
             pending_asks: 0,
         }
@@ -330,7 +338,7 @@ impl Abilities {
     ) -> Result<(u16, Option<String>), Refusal> {
         let ((own_id, position), _) =
             self.usable(Ability::BindWound, world, GameDialect::Titanium)?;
-        if self.waiting(Ability::BindWound, now) {
+        if self.waiting(Ability::BindWound, now) || self.bandaging.is_some() {
             return Err("You are bandaging already".into());
         }
         // The server takes a bandage worn or carried, in a bag or not.
@@ -401,8 +409,9 @@ impl Abilities {
                 };
                 self.send(session_id, ability, Some(actor), out, now)?;
                 if let Some(state) = &mut self.self_bandage {
-                    state.submitted(actor, stock, now);
+                    state.submitted(actor, stock);
                 }
+                self.bandage_sent(world, out, now)?;
                 world.happened(Message::Event(WorldEvent::Inventory(
                     InventoryUpdate::BandageStockPending(true),
                 )));
@@ -413,6 +422,7 @@ impl Abilities {
             return match self.bandage(world, now, out.wire.reaches()) {
                 Ok((spawn_id, target)) => {
                     self.send(session_id, ability, Some(spawn_id), out, now)?;
+                    self.bandage_sent(world, out, now)?;
                     out.log.send(ClientEvent::World(WorldEvent::BindWound(
                         BindWoundUpdate::Started { target },
                     )))
@@ -449,6 +459,58 @@ impl Abilities {
             }
             Err(refusal) => refuse(session_id, ability, refusal, out),
         }
+    }
+
+    /// Only an accepted press from standing starts a kneel. The target
+    /// may be another player, but the posture always belongs to the actor.
+    fn bandage_sent(
+        &mut self,
+        world: &mut World,
+        out: &mut Out<'_, '_>,
+        now: Instant,
+    ) -> Result<()> {
+        let Some(actor) = *world.own_spawn else {
+            return Ok(());
+        };
+        let kneel = match out.wire.dialect() {
+            GameDialect::Titanium => {
+                world.posture.current() == Some(PostureState::Standing)
+                    && !world
+                        .body
+                        .options()
+                        .is_some_and(|options| options.posture.bandage_standing)
+            }
+            GameDialect::EqMac | GameDialect::Rof2 => false,
+        };
+        if kneel {
+            world.posture.kneel_for_bandage(actor, out)?;
+            world.body.stop_voluntary();
+        }
+        if kneel || self.self_bandage.is_some() {
+            self.bandaging = Some(Bandaging {
+                actor,
+                expires: now + self_bandage::RESULT_WINDOW,
+            });
+        }
+        Ok(())
+    }
+
+    /// No stand for a seated start, a later posture, or a different actor.
+    fn finish_bandage(&mut self, world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
+        let Some(attempt) = self.bandaging.take() else {
+            return Ok(());
+        };
+        if world.is_player(attempt.actor)
+            && world.posture.current() == Some(PostureState::Bandaging)
+            && !world.lifecycle.blocks_motion()
+        {
+            world.posture.set(
+                attempt.actor,
+                eq_network_game::command::Posture::Standing,
+                out,
+            )?;
+        }
+        Ok(())
     }
 
     /// Sends an ability's packet and starts its timer, telling the host.
@@ -558,11 +620,15 @@ impl Feature for Abilities {
     }
 
     fn tick(&mut self, now: Instant, world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
-        if let Some(state) = self
-            .self_bandage
-            .as_mut()
-            .filter(|state| state.expired(now))
+        if self
+            .bandaging
+            .as_ref()
+            .is_none_or(|attempt| now < attempt.expires)
         {
+            return Ok(());
+        }
+        self.finish_bandage(world, out)?;
+        if let Some(state) = &mut self.self_bandage {
             let unsettled_stock = state.expire();
             let stock_uncertain = unsettled_stock.is_some();
             if let Some(update) = unsettled_stock {
@@ -615,6 +681,14 @@ impl Feature for Abilities {
             .and_then(|state| state.observe(message, world))
         {
             world.happened(Message::Event(WorldEvent::Inventory(update)));
+        }
+        if self_bandage::terminal(message)
+            && self
+                .bandaging
+                .as_ref()
+                .is_some_and(|attempt| world.is_player(attempt.actor))
+        {
+            self.finish_bandage(world, out)?;
         }
         let before = self.pending_asks;
         self.admit(message, world, out.now)?;
