@@ -361,6 +361,7 @@ const SONG_CAST_MS: u32 = 100;
 pub(super) struct Casting {
     guard: CastGuard,
     options: eq_network_game::spells::CastingOptions,
+    options_at: Option<Instant>,
     song: Option<Song>,
     /// The program's item-cast flag (+0x104c, read R49-21e): an item cast
     /// of over 100 ms is in flight. Under the Titanium rules, the server's
@@ -577,6 +578,39 @@ impl Casting {
             },
             ..Self::default()
         }
+    }
+
+    /// Installs only a current admission's latest local choice, then reports it.
+    fn set_options(
+        &mut self,
+        stamp: Stamp,
+        request_id: u64,
+        act_while_casting: bool,
+        world: &World,
+        out: &mut Out<'_, '_>,
+    ) -> Handled {
+        if stamp.session_id != world.session_id() {
+            return Err(Refused::because("That was meant for an earlier zone visit").into());
+        }
+        if self
+            .options_at
+            .is_some_and(|applied| stamp.created < applied)
+        {
+            return Err(
+                Refused::because("A newer casting option request was already applied").into(),
+            );
+        }
+        self.options.act_while_casting = act_while_casting;
+        self.options_at = Some(stamp.created);
+        out.log
+            .send(ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+                session_id: world.session_id(),
+                event: CastAnswer::OptionsApplied {
+                    request_id,
+                    options: self.options,
+                },
+            })))?;
+        Ok(())
     }
 
     /// Stops a Bard's song as the program does (0x47020e, 0x40f06d mode 0;
@@ -1144,8 +1178,9 @@ impl Feature for Casting {
         } else {
             hold
         };
-        let courtesy = (cast.0 == Resource::Casting && self.options.holds_courtesy(true))
-            .then_some((Resource::CastingCourtesy, hold.1));
+        let courtesy = (cast.0 == Resource::Casting
+            && (self.guard.pending().is_some() || self.options.holds_courtesy(true)))
+        .then_some((Resource::CastingCourtesy, hold.1));
         std::iter::once(cast)
             .chain(courtesy)
             .chain(pending)
@@ -1217,12 +1252,13 @@ impl Feature for Casting {
     ) -> Handled {
         let handled = match command {
             ClientCommand::Casting(Stamped {
-                command: CastCommand::SetOptions { act_while_casting },
-                ..
-            }) => {
-                self.options.act_while_casting = *act_while_casting;
-                return Ok(());
-            }
+                stamp,
+                command:
+                    CastCommand::SetOptions {
+                        request_id,
+                        act_while_casting,
+                    },
+            }) => return self.set_options(*stamp, *request_id, *act_while_casting, world, out),
             ClientCommand::Casting(Stamped {
                 command: CastCommand::StopSong,
                 ..

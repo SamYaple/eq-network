@@ -14,7 +14,10 @@ use eq_network_game::{
 };
 
 fn options(session_id: u64, act_while_casting: bool) -> ClientCommand {
-    ClientCommand::Casting(Stamp::now(session_id).on(CastCommand::SetOptions { act_while_casting }))
+    ClientCommand::Casting(Stamp::now(session_id).on(CastCommand::SetOptions {
+        request_id: 1,
+        act_while_casting,
+    }))
 }
 
 fn fixture(bard: bool) -> (Features, World) {
@@ -88,12 +91,6 @@ fn courtesy_rows() -> Vec<ClientCommand> {
                 }) | ClientCommand::Bandolier(Stamped {
                     command: BandolierCommand::Save { .. } | BandolierCommand::Swap { .. },
                     ..
-                }) | ClientCommand::Item(Stamped {
-                    command: ItemCommand::Read { .. },
-                    ..
-                }) | ClientCommand::Looting(Stamped {
-                    command: LootCommand::Open { .. } | LootCommand::Take { .. },
-                    ..
                 }) | ClientCommand::Inventory(Stamped {
                     command: InventoryCommand::Drop(_),
                     ..
@@ -106,7 +103,7 @@ fn courtesy_rows() -> Vec<ClientCommand> {
         target: None,
         in_liquid: false,
     })));
-    assert_eq!(rows.len(), 9, "each designated row must be covered");
+    assert_eq!(rows.len(), 6, "each designated row must be covered");
     rows
 }
 
@@ -130,15 +127,6 @@ fn independent_resources(command: &ClientCommand) -> &'static [Resource] {
             command: BandolierCommand::Swap { .. },
             ..
         }) => &[Inventory, Shopping],
-        ClientCommand::Item(_) => &[],
-        ClientCommand::Looting(Stamped {
-            command: LootCommand::Open { .. },
-            ..
-        }) => &[PendingAsk],
-        ClientCommand::Looting(Stamped {
-            command: LootCommand::Take { .. },
-            ..
-        }) => &[PendingAsk, CursorAndStation],
         ClientCommand::Inventory(_) => &[Inventory, GroundPickup, CursorAndStation],
         _ => panic!("not a courtesy row"),
     }
@@ -303,6 +291,9 @@ fn book_slot_edits_are_cast_independent_and_gem_forget_still_waits_on_pending() 
         begin(&mut features, &mut world);
         for command in &edits {
             assert!(held(&features, &world).conflict(command).is_none());
+            assert!(Held::new(vec![(Resource::PendingCast, "pending")])
+                .conflict(command)
+                .is_none());
             assert!(Held::new(vec![(Resource::Spellbook, "book")])
                 .conflict(command)
                 .is_some());
@@ -316,7 +307,7 @@ fn book_slot_edits_are_cast_independent_and_gem_forget_still_waits_on_pending() 
 }
 
 #[test]
-fn casting_options_do_not_change_song_eligibility_including_read_and_loot() {
+fn casting_options_do_not_change_song_eligibility() {
     for enabled in [false, true] {
         let (mut features, mut world) = fixture(true);
         begin(&mut features, &mut world);
@@ -331,10 +322,7 @@ fn casting_options_do_not_change_song_eligibility_including_read_and_loot() {
                 ClientCommand::Spellbook(Stamped {
                     command: SpellbookCommand::Memorize { .. },
                     ..
-                }) | ClientCommand::Item(Stamped {
-                    command: ItemCommand::Read { .. },
-                    ..
-                }) | ClientCommand::Looting(_)
+                })
             );
             assert_eq!(
                 held(&features, &world).conflict(&command).is_none(),
@@ -418,7 +406,7 @@ fn casting_option_uses_existing_gameplay_departure_offerings_on_every_dialect() 
 }
 
 #[test]
-fn changing_casting_options_preserves_the_pending_cast_without_events_or_packets() {
+fn changing_casting_options_preserves_the_pending_cast_without_transitions_or_packets() {
     let (mut features, mut world) = fixture(false);
     let cast = ClientCommand::Casting(Stamp::now(1).on(CastCommand::Spell {
         gem: 0,
@@ -439,7 +427,13 @@ fn changing_casting_options_preserves_the_pending_cast_without_events_or_packets
         });
         output.result.unwrap();
         assert!(output.sent.is_empty());
-        assert!(output.events.is_empty(), "{:?}", output.events);
+        assert!(
+            matches!(output.events.as_slice(), [ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
+            session_id: 1, event: eq_network_game::spells::CastAnswer::OptionsApplied { request_id: 1, options },
+        }))] if options.act_while_casting == enabled),
+            "{:?}",
+            output.events
+        );
         let holds = features.holds(&world, Instant::now());
         assert!(holds
             .iter()
@@ -447,9 +441,180 @@ fn changing_casting_options_preserves_the_pending_cast_without_events_or_packets
         assert!(holds
             .iter()
             .any(|(resource, _)| *resource == Resource::PendingCast));
+        for row in courtesy_rows() {
+            assert!(
+                held(&features, &world).conflict(&row).is_some(),
+                "{}",
+                row.name()
+            );
+        }
         assert_eq!(
             held(&features, &world).conflict(&forget),
             Some("Wait for the server to acknowledge the cast")
         );
+    }
+}
+
+#[test]
+fn read_and_loot_without_click_provenance_keep_their_previous_eligibility() {
+    let stamp = Stamp::now(1);
+    let mut rows = vec![
+        ClientCommand::Looting(stamp.on(LootCommand::Open { corpse_id: 9 })),
+        ClientCommand::Looting(stamp.on(LootCommand::Take {
+            corpse_id: 9,
+            own_id: 7,
+            place: 0,
+            auto: false,
+        })),
+        ClientCommand::Looting(stamp.on(LootCommand::Take {
+            corpse_id: 9,
+            own_id: 7,
+            place: 0,
+            auto: true,
+        })),
+    ];
+    rows.extend(super::tests::zone_commands().into_iter().filter(|command| {
+        matches!(
+            command,
+            ClientCommand::Item(Stamped {
+                command: ItemCommand::Read { .. },
+                ..
+            })
+        )
+    }));
+    assert_eq!(rows.len(), 4);
+    for bard in [false, true] {
+        let (mut features, mut world) = fixture(bard);
+        begin(&mut features, &mut world);
+        for enabled in [false, true] {
+            apply(&mut features, &mut world, &options(1, enabled));
+            for row in &rows {
+                assert!(held(&features, &world).conflict(row).is_none());
+                assert!(Held::new(vec![(Resource::PendingCast, "pending")])
+                    .conflict(row)
+                    .is_none());
+                assert_eq!(
+                    Held::new(vec![(Resource::PendingAsk, "pending")])
+                        .conflict(row)
+                        .is_some(),
+                    matches!(row, ClientCommand::Looting(_))
+                );
+            }
+        }
+    }
+}
+
+fn request_at(created: Instant, request_id: u64, enabled: bool) -> ClientCommand {
+    ClientCommand::Casting(
+        Stamp {
+            session_id: 1,
+            created,
+        }
+        .on(CastCommand::SetOptions {
+            request_id,
+            act_while_casting: enabled,
+        }),
+    )
+}
+
+fn applied(
+    features: &mut Features,
+    world: &mut World,
+    command: &ClientCommand,
+    request_id: u64,
+    enabled: bool,
+) {
+    let output = testing::run(|out| {
+        apply_commands_now(std::slice::from_ref(command), features, world, out, true)
+    });
+    output.result.unwrap();
+    assert!(output.sent.is_empty());
+    assert!(
+        matches!(output.events.as_slice(), [ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
+        session_id: 1,
+        event: eq_network_game::spells::CastAnswer::OptionsApplied { request_id: actual, options },
+    }))] if *actual == request_id && options.act_while_casting == enabled),
+        "{:?}",
+        output.events
+    );
+}
+
+fn refused(
+    features: &mut Features,
+    world: &mut World,
+    command: &ClientCommand,
+    admission: u64,
+    request_id: u64,
+) {
+    let output = testing::run(|out| {
+        apply_commands_now(std::slice::from_ref(command), features, world, out, true)
+    });
+    output.result.unwrap();
+    assert!(output.sent.is_empty());
+    assert!(
+        matches!(output.events.as_slice(), [
+        ClientEvent::World(WorldEvent::CastAnswer(eq_network_game::stamp::Admitted {
+            session_id, event: eq_network_game::spells::CastAnswer::OptionsRefused { request_id: actual, reason },
+        })), ClientEvent::Diagnostic(_)
+    ] if *session_id == admission && *actual == request_id && !reason.is_empty()),
+        "{:?}",
+        output.events
+    );
+}
+
+#[test]
+fn casting_option_feedback_is_correlated_and_older_stamps_keep_the_installed_choice() {
+    let (mut features, mut world) = fixture(false);
+    begin(&mut features, &mut world);
+    let latest = Instant::now();
+    let older = latest.checked_sub(Duration::from_millis(1)).unwrap();
+    applied(
+        &mut features,
+        &mut world,
+        &request_at(latest, 11, true),
+        11,
+        true,
+    );
+    refused(
+        &mut features,
+        &mut world,
+        &request_at(older, 12, false),
+        1,
+        12,
+    );
+    for command in courtesy_rows() {
+        assert!(held(&features, &world).conflict(&command).is_none());
+    }
+    // Two ordered choices created in one host frame are both valid.
+    applied(
+        &mut features,
+        &mut world,
+        &request_at(latest, 13, false),
+        13,
+        false,
+    );
+    for command in courtesy_rows() {
+        assert!(held(&features, &world).conflict(&command).is_some());
+    }
+    assert!(features
+        .holds(&world, Instant::now())
+        .iter()
+        .any(|(r, _)| *r == Resource::Casting));
+}
+
+#[test]
+fn casting_option_refusals_keep_the_prior_choice_and_the_request_admission() {
+    let (mut features, mut world) = fixture(false);
+    begin(&mut features, &mut world);
+    applied(&mut features, &mut world, &options(1, true), 1, true);
+    refused(&mut features, &mut world, &options(2, false), 2, 1);
+    features.gameplay_departures = false;
+    refused(&mut features, &mut world, &options(1, false), 1, 1);
+    features.gameplay_departures = true;
+    *world.admitted.write(&OWNER) = None;
+    refused(&mut features, &mut world, &options(1, false), 1, 1);
+    *world.admitted.write(&OWNER) = Some(Instant::now());
+    for command in courtesy_rows() {
+        assert!(held(&features, &world).conflict(&command).is_none());
     }
 }

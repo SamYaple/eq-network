@@ -1511,6 +1511,7 @@ pub(super) fn zone_commands() -> Vec<ClientCommand> {
                 created,
             }
             .on(CastCommand::SetOptions {
+                request_id: 1,
                 act_while_casting: false,
             }),
         ),

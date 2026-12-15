@@ -222,10 +222,7 @@ fn goes_during_song(command: &ClientCommand) -> bool {
         // unread (R49-48 a, 6.542). A forget waits on no cast at all, only
         // on a pending request (R49-34 d).
         | ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Memorize { .. }, .. })
-        // These previously needed no cast resource, so adding courtesy must
-        // preserve their existing song eligibility under either option.
-        | ClientCommand::Item(Stamped { command: ItemCommand::Read { .. }, .. })
-        | ClientCommand::Looting(Stamped { command: LootCommand::Open { .. } | LootCommand::Take { .. }, .. }) => true,
+        => true,
         _ => false,
     }
 }
@@ -340,9 +337,10 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         // A combine takes the container's contents and puts what was made
         // on the cursor.
         | ClientCommand::Container(Stamped { command: ContainerCommand::Combine { .. }, .. }) => &[Inventory],
-        ClientCommand::Item(Stamped { command: ItemCommand::Read { .. }, .. }) => &[CastingCourtesy],
-        ClientCommand::Looting(Stamped { command: LootCommand::Open { .. } | LootCommand::Take { .. }, .. }) => &[CastingCourtesy, PendingAsk],
-        ClientCommand::Coins(Stamped { command: CoinCommand::Split { .. }, .. }) => &[PendingAsk],
+        // The SDK cannot distinguish left, right and automatic loot inputs.
+        // Input-origin courtesy checks belong to the host, like Raid targets.
+        ClientCommand::Looting(Stamped { command: LootCommand::Open { .. } | LootCommand::Take { .. }, .. })
+        | ClientCommand::Coins(Stamped { command: CoinCommand::Split { .. }, .. }) => &[PendingAsk],
         ClientCommand::SelectServer { .. }
         | ClientCommand::SelectCharacter { .. }
         | ClientCommand::GenerateName { .. }
@@ -523,6 +521,10 @@ pub(super) fn refuse_naming(
 fn refusal(command: &ClientCommand, reason: &str) -> Option<WorldEvent> {
     let error = Some(reason.to_owned());
     Some(match command {
+        ClientCommand::Casting(Stamped { stamp, command: CastCommand::SetOptions { request_id, .. } }) => WorldEvent::CastAnswer(Admitted {
+            session_id: stamp.session_id,
+            event: eq_network_game::spells::CastAnswer::OptionsRefused { request_id: *request_id, reason: reason.into() },
+        }),
         ClientCommand::Zoning(Stamped { stamp: Stamp { session_id, .. }, command: ZoningCommand::FinishLocalPad { revision, .. } }) => WorldEvent::ZoningAnswer(Admitted { session_id: *session_id, event: ZoningAnswer::LocalPadRefused { revision: *revision, reason: reason.into() } }),
         ClientCommand::Step(stamped) => crate::client::motion_refused(stamped.stamp, reason),
         ClientCommand::DeleteCharacter(request) => WorldEvent::CharacterDeletion(eq_network_game::deletion::Update {
@@ -615,7 +617,7 @@ fn refusal(command: &ClientCommand, reason: &str) -> Option<WorldEvent> {
         | ClientCommand::Trade(Stamped { command: TradeCommand::Cancel | TradeCommand::SetPolicy { .. }, .. })
         | ClientCommand::Hazard(_)
         | ClientCommand::Buff(Stamped { command: BuffCommand::DropInvisibility { .. }, .. })
-        | ClientCommand::Casting(Stamped { command: CastCommand::SetOptions { .. } | CastCommand::StopSong | CastCommand::Stop, .. })
+        | ClientCommand::Casting(Stamped { command: CastCommand::StopSong | CastCommand::Stop, .. })
         | ClientCommand::Who(_)
         | ClientCommand::Skill(Stamped { command: SkillCommand::Track { .. }, .. })
         | ClientCommand::Motion(Stamped { command: MotionCommand::Configure { .. } | MotionCommand::SpeedInputs { .. } | MotionCommand::ClimbReach { .. } | MotionCommand::PacketSnapshot { .. }, .. })

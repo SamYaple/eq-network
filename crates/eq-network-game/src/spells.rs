@@ -699,7 +699,7 @@ impl SpellbookCommand {
 /// Explicit local departures from the ordinary casting action restrictions.
 /// A new zone admission starts with every option disabled. Hosts persist their
 /// own choice and resend it only when gameplay departures are offered.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct CastingOptions {
     /// Let designated non-casting actions start during an ordinary cast.
     /// This does not authorize another cast, inventory moves, or server outcomes.
@@ -707,8 +707,9 @@ pub struct CastingOptions {
 }
 
 impl CastingOptions {
-    /// Whether an ordinary cast still holds the optional action restrictions.
-    /// Song eligibility and independent pending requests are judged separately.
+    /// Whether an acknowledged ordinary cast still holds the optional restrictions.
+    /// An unacknowledged request remains held independently of this helper;
+    /// song eligibility and other pending requests are judged separately.
     #[must_use]
     pub const fn holds_courtesy(self, cast_held: bool) -> bool {
         cast_held && !self.act_while_casting
@@ -723,6 +724,8 @@ pub enum CastCommand {
     /// Set this admission's local casting policy; never sends a packet.
     /// Requires [`crate::world::Capability::GameplayDepartures`].
     SetOptions {
+        /// Identity echoed in the session's local applied or refused response.
+        request_id: u64,
         /// Permit only the designated client-side actions during an ordinary cast.
         act_while_casting: bool,
     },
@@ -811,6 +814,21 @@ impl CastCommand {
 /// admission in an [`Admitted`](crate::stamp::Admitted) envelope.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum CastAnswer {
+    /// The local session installed this admission's casting policy.
+    /// This is not a server acknowledgment or permission.
+    OptionsApplied {
+        /// Identity of the caller's option request.
+        request_id: u64,
+        /// Policy now installed in the session.
+        options: CastingOptions,
+    },
+    /// The local session refused an option request; prior policy remains.
+    OptionsRefused {
+        /// Identity of the caller's option request.
+        request_id: u64,
+        /// Why the policy was not installed.
+        reason: String,
+    },
     /// Local worker-owned memorization gauge, not a server result.
     Memorization {
         /// Actual countdown snapshot; None ends or cancels preparation.
