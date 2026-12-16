@@ -44,6 +44,13 @@ impl Owned<OwnPosture, Owner> {
         self.write(&OWNER).set(spawn_id, posture, out)
     }
 
+    /// Kneel only when a standing player starts a Titanium bandage.
+    pub(super) fn kneel_for_bandage(&mut self, spawn_id: u16, out: &mut Out<'_, '_>) -> Result<()> {
+        out.request_or_end(&Request::BandagePosture)?;
+        self.write(&OWNER)
+            .sent(spawn_id, PostureState::Bandaging, out.log)
+    }
+
     /// Notes a posture the zone's spawn records gave the player; see
     /// [`OwnPosture::observed`].
     pub(super) fn observed(&mut self, posture: PostureState) -> bool {
@@ -344,6 +351,7 @@ impl OwnPosture {
     /// pressed standing as any posture report does. True when that ended a
     /// feign held standing, which the caller reports.
     pub(super) fn observed(&mut self, posture: PostureState) -> bool {
+        let posture = posture.reported_over(self.posture);
         if self.posture != Some(posture) {
             self.changes += 1;
         }
@@ -413,12 +421,11 @@ impl OwnPosture {
             return Ok(());
         }
         out.request_or_end(&Request::Posture(posture))?;
-        self.sent(spawn_id, posture, out.log)
+        self.sent(spawn_id, state(posture), out.log)
     }
 
     /// Notes a stance this session sent, and reports it since the server will not.
-    fn sent(&mut self, spawn_id: u16, posture: Posture, log: &mut Events<'_>) -> Result<()> {
-        let posture = state(posture);
+    fn sent(&mut self, spawn_id: u16, posture: PostureState, log: &mut Events<'_>) -> Result<()> {
         self.posture = Some(posture);
         self.changes += 1;
         self.stand_owed = false;

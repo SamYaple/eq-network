@@ -233,8 +233,19 @@ fn a_memorized_spell_goes_out_and_holds_casting_until_answered() {
             ..
         }))]
     ));
-    // The cast, and the request the server hasn't acknowledged yet.
-    assert_eq!(casting.holds(&world, Instant::now()).len(), 2);
+    // An unanswered cast also holds the actions covered by the courtesy option.
+    let holds = casting.holds(&world, Instant::now());
+    assert_eq!(holds.len(), 3, "{holds:?}");
+    for expected in [
+        Resource::Casting,
+        Resource::CastingCourtesy,
+        Resource::PendingCast,
+    ] {
+        assert!(
+            holds.iter().any(|(resource, _)| *resource == expected),
+            "missing {expected:?} in {holds:?}"
+        );
+    }
     // A gem that does not hold the spell sends nothing and says why.
     let outcome = testing::run(|out| casting.handle(&cast(1), &mut world, out));
     outcome.result.unwrap();
@@ -649,16 +660,6 @@ fn confirmed_cast_blocks_spell_commands_but_allows_ducking_and_targeting() {
             .on(SpellbookCommand::Memorize {
                 preparation: None,
                 gem: 0,
-                spell_id: 73,
-            }),
-        ),
-        ClientCommand::Spellbook(
-            Stamp {
-                session_id: 1,
-                created,
-            }
-            .on(SpellbookCommand::Delete {
-                slot: 0,
                 spell_id: 73,
             }),
         ),

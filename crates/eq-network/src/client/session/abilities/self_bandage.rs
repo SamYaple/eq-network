@@ -4,15 +4,12 @@ use eq_network_game::{
     message::Message,
     world::{PostureState, WorldEvent},
 };
-use std::{
-    collections::BTreeMap,
-    time::{Duration, Instant},
-};
+use std::{collections::BTreeMap, time::Duration};
 
-/// How long a self-bandage waits for its result before the stock it could
-/// have used is called uncertain. Inferred (recording checklist 6.403): it
+/// How long a bandage waits for its result before releasing the kneel
+/// and marking any unsettled stock uncertain. Inferred (recording checklist 6.403): it
 /// outlasts the stock `EQEmu` ten-second bandage timer.
-const RESULT_WINDOW: Duration = Duration::from_secs(12);
+pub(super) const RESULT_WINDOW: Duration = Duration::from_secs(12);
 
 #[derive(Default)]
 pub(super) struct SelfBandage {
@@ -23,7 +20,6 @@ pub(super) struct SelfBandage {
 struct Attempt {
     actor: u16,
     stock: BTreeMap<InventorySlot, u32>,
-    expires: Instant,
 }
 
 fn stock(inventory: &Inventory) -> BTreeMap<InventorySlot, u32> {
@@ -42,6 +38,15 @@ fn stock(inventory: &Inventory) -> BTreeMap<InventorySlot, u32> {
 
 fn current(inventory: &Inventory) -> bool {
     inventory.received() && !inventory.stale() && !inventory.predicted()
+}
+
+pub(super) fn terminal(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::Event(WorldEvent::BindWound(
+            BindWoundUpdate::Ended(_) | BindWoundUpdate::Released
+        ))
+    )
 }
 
 impl SelfBandage {
@@ -84,29 +89,14 @@ impl SelfBandage {
         Ok(stock)
     }
 
-    pub(super) fn submitted(
-        &mut self,
-        actor: u16,
-        stock: BTreeMap<InventorySlot, u32>,
-        now: Instant,
-    ) {
-        self.attempt = Some(Attempt {
-            actor,
-            stock,
-            expires: now + RESULT_WINDOW,
-        });
+    pub(super) fn submitted(&mut self, actor: u16, stock: BTreeMap<InventorySlot, u32>) {
+        self.attempt = Some(Attempt { actor, stock });
     }
 
     pub(super) fn holds_inventory(&self) -> bool {
         self.attempt
             .as_ref()
             .is_some_and(|attempt| !attempt.stock.is_empty())
-    }
-
-    pub(super) fn expired(&self, now: Instant) -> bool {
-        self.attempt
-            .as_ref()
-            .is_some_and(|attempt| now >= attempt.expires)
     }
 
     /// Release inventory while preserving ownership of the untagged reply.
@@ -122,12 +112,7 @@ impl SelfBandage {
     }
 
     pub(super) fn observe(&mut self, message: &Message, world: &World) -> Option<InventoryUpdate> {
-        if matches!(
-            message,
-            Message::Event(WorldEvent::BindWound(
-                BindWoundUpdate::Ended(_) | BindWoundUpdate::Released
-            ))
-        ) {
+        if terminal(message) {
             if self
                 .unanswered_actor
                 .is_some_and(|actor| world.is_player(actor))

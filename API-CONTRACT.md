@@ -58,7 +58,7 @@ Twelve more follow those, on the same terms:
 | `Inspect(Stamped<inspection::InspectCommand>)` | `Player`, `Spawn`, `SetNote` |
 | `Who(Stamped<who::WhoCommand>)` | `Friends`, `All` |
 | `Name(Stamped<names::NameCommand>)` | `RequestTitles`, `SetTitle`, `SetSurname` |
-| `Casting(Stamped<spells::CastCommand>)` | `Spell`, `StopSong`, `Stop`, `Discipline`, `AskDisciplineReuse`, `KnightAbility` |
+| `Casting(Stamped<spells::CastCommand>)` | `Spell`, `StopSong`, `Stop`, `Discipline`, `AskDisciplineReuse`, `KnightAbility`, `SetOptions` |
 | `Container(Stamped<tradeskills::ContainerCommand>)` | `Open`, `Close`, `Combine` |
 | `Poison(Stamped<poisons::PoisonCommand>)` | `Apply`, `Wait` |
 | `Consent(Stamped<confirmations::ConsentCommand>)` | `Sacrifice`, `Translocate` |
@@ -3493,3 +3493,56 @@ remains separate. A request is not guaranteed to be visual-only on every
 EQEmu deployment: when Find pathing is disabled and Bazaar trader warp is
 enabled, server code can warp the requester to a trader/buyer. Those effective
 server rules and attended compatibility remain unverified here.
+
+## Local casting action policy
+
+`spells::CastCommand::SetOptions { request_id, act_while_casting }` changes
+only the current admission's local policy. It is stamped, age-exempt and requires
+`GameplayDepartures`. It sends no packet and is not a server permission.
+Every new admission starts with `spells::CastingOptions::default()` (off).
+
+The session emits admission-stamped `CastAnswer::OptionsApplied { request_id,
+options }` only after installing a choice, or `OptionsRefused { request_id,
+reason }` while retaining the prior choice. Older same-admission stamps cannot
+replace a newer applied choice; ordered choices with equal stamps remain valid.
+Hosts reset their applied policy on admission and wait for the matching request
+and admission before using the returned policy. An intended persisted preference
+alone is not evidence that the session installed it. These are local responses,
+not server acknowledgments or cast transitions.
+
+The single session action table distinguishes mandatory `Casting` restrictions
+from optional `CastingCourtesy` restrictions. The opt-in releases only the latter
+after an ordinary cast is acknowledged: memorization, scribing, cursor ground
+drop, and bandolier save and swap. An unacknowledged cast request
+still holds the prior restrictions independently of the option. Another cast,
+item use, strikes, ranged attacks and non-cursor inventory moves retain their
+cast gate. Independent inventory, book, pending-request, admission and capability
+checks are unchanged. Bard song eligibility is unchanged under both settings.
+
+Book-slot swap and confirmed deletion do not wait on casting under either
+setting; they retain their ordinary eligibility checks. Gem forgetting keeps
+its pending-cast gate. There is no gem-exchange command or automatic retry queue.
+A refused press is discarded; changing options never retries it.
+
+The host uses `CastingOptions::holds_courtesy(cast_held)` for acknowledged
+ordinary casts, retaining the unacknowledged-request hold separately. Bag opening,
+book reading, /loot, right-click loot and Raid-origin targets require host input
+provenance; their general SDK commands retain their prior needs. The option must
+not restrict unrelated left-click, auto-loot, ordinary target or direct SDK input.
+Existing song rules and independent pending requests remain separate.
+
+
+### Bandaging input origin
+
+`bind_wound::BandageInput::{SkillButton, Hotbutton, DoAbility}` provides one pure
+`cast_refusal(options, active, exempt)` gate for the host before common dispatch.
+A direct skill button has no cast veto. Hotbuttons deliberately remain available
+during casting under either option, a departure from Titanium. Each action
+still applies its own restrictions. The host checks unrelated pending requests
+separately. `/doability` refuses an active non-exempt spell with string ID 12938
+unless the applied option releases the courtesy check. Only the qualifying
+class-8 spell receives the exemption.
+
+The common SDK Bind Wound request needs Inventory only because it has no input
+origin. This does not waive stock, readiness, range, session or server checks,
+and does not change any other skill's casting rules. No new wire command is added.

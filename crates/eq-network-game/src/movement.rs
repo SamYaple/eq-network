@@ -530,12 +530,11 @@ pub struct MovementOptions {
     pub run_speed_multiplier: RunSpeedMultiplier,
     /// Permit vertical travel within the current mode's elapsed speed budget.
     pub fly: bool,
-    /// Departures for Feign Death and for a seated player who is hit.
+    /// Departures for Feign Death, Bind Wound and a seated player who is hit.
     pub posture: PostureOptions,
 }
 
-/// Departures for Feign Death and for a seated player who is hit, both off
-/// by default, where the session does what the generation's program does.
+/// Departures from the generation's posture rules, all off by default.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct PostureOptions {
     /// The Feign Death press sends only the feign request, never the lying
@@ -556,6 +555,10 @@ pub struct PostureOptions {
     /// TAKP's server at 44afcbf add fatigue and recalculate bonuses only;
     /// P99's server is unread).
     pub feign_standing: bool,
+    /// Skip the standing player's kneel when submitting a Titanium bandage.
+    /// A seated player stays seated either way. This changes no result,
+    /// inventory or recovery rule.
+    pub bandage_standing: bool,
     /// A hit or submitted local environmental-damage report leaves a sitting
     /// or looting player as they are, where the generation's program stands them
     /// ([`crate::feign::LyingRules::hit_stands`]). Recording checklist

@@ -14,6 +14,37 @@ use anyhow::{bail, ensure, Result};
 use serde::Serialize;
 use std::time::Duration;
 
+/// The original user input that reaches the common bandaging request.
+/// A host must choose this before dispatch; the SDK request has no input origin.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BandageInput {
+    /// A direct assigned skill button, without a cast veto.
+    SkillButton,
+    /// A hotbutton deliberately remains usable during casting.
+    Hotbutton,
+    /// The `/doability` command, with its active-spell check.
+    DoAbility,
+}
+
+impl BandageInput {
+    /// The installed string ID for this input's local casting refusal, if any.
+    /// `active` means a valid active spell. Only the qualifying class-8 spell
+    /// sets `exempt`. The host checks unrelated pending requests separately.
+    /// Other readiness, inventory and session checks remain independent.
+    #[must_use]
+    pub const fn cast_refusal(
+        self,
+        options: crate::spells::CastingOptions,
+        active: bool,
+        exempt: bool,
+    ) -> Option<u32> {
+        match self {
+            Self::DoAbility if !exempt && options.holds_courtesy(active) => Some(12938),
+            Self::SkillButton | Self::Hotbutton | Self::DoAbility => None,
+        }
+    }
+}
+
 /// `OP_Bind_Wound`, both ways.
 pub const OPCODE: u16 = 0x601d;
 
@@ -161,6 +192,35 @@ pub(crate) fn answer(body: &[u8]) -> Result<BindWoundUpdate> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_origins_keep_hotbuttons_available_and_only_gate_doability() {
+        let cases = [
+            (false, false, None),
+            (false, true, None),
+            (true, false, Some(12938)),
+            (true, true, None),
+        ];
+        for enabled in [false, true] {
+            let options = crate::spells::CastingOptions {
+                act_while_casting: enabled,
+            };
+            for (active, exempt, command) in cases {
+                assert_eq!(
+                    BandageInput::SkillButton.cast_refusal(options, active, exempt),
+                    None
+                );
+                assert_eq!(
+                    BandageInput::Hotbutton.cast_refusal(options, active, exempt),
+                    None
+                );
+                assert_eq!(
+                    BandageInput::DoAbility.cast_refusal(options, active, exempt),
+                    if enabled { None } else { command }
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_request_names_the_one_bandaged_and_answers_say_how_it_went() {

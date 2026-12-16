@@ -519,6 +519,10 @@ impl GameCommand {
                 command: MotionCommand::Options { .. },
                 ..
             })
+            | Self::Casting(Stamped {
+                command: CastCommand::SetOptions { .. },
+                ..
+            })
             | Self::Spellbook(Stamped {
                 command: SpellbookCommand::SetOptions { .. },
                 ..
@@ -931,7 +935,7 @@ impl GameCommand {
             Self::Combat(stamped) => Some(stamped.stamp.created),
             Self::Poison(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Container(stamped) => Some(stamped.stamp.created),
-            Self::Casting(stamped) => Some(stamped.stamp.created),
+            Self::Casting(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Inspect(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Duel(stamped) => stale(stamped.command.expires(), stamped.stamp),
             Self::Coins(stamped) => stale(stamped.command.expires(), stamped.stamp),
@@ -1216,6 +1220,7 @@ pub fn encode(
         | GameCommand::Casting(Stamped {
             command:
                 CastCommand::KnightAbility { .. }
+                | CastCommand::SetOptions { .. }
                 | CastCommand::AskDisciplineReuse
                 | CastCommand::Discipline { .. }
                 | CastCommand::StopSong
@@ -1333,10 +1338,14 @@ fn encode_posture(dialect: GameDialect, spawn_id: u16, posture: Posture) -> Resu
         GameDialect::EqMac => anyhow::bail!("posture is not implemented for this dialect"),
         GameDialect::Rof2 => anyhow::bail!("not built for RoF2 yet"),
     }
+    titanium_stance(spawn_id, posture.appearance())
+}
+
+pub(crate) fn titanium_stance(spawn_id: u16, appearance: u32) -> Result<EncodedCommand> {
     anyhow::ensure!(spawn_id != 0, "posture requires an own-spawn ID");
     let mut body = spawn_id.to_le_bytes().to_vec();
     body.extend_from_slice(&14u16.to_le_bytes());
-    body.extend_from_slice(&posture.appearance().to_le_bytes());
+    body.extend_from_slice(&appearance.to_le_bytes());
     Ok(EncodedCommand {
         opcode: 0x7c32,
         body,

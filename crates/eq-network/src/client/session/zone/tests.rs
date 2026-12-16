@@ -51,7 +51,7 @@ use eq_network_game::{guild::GuildCommand, stamp::Stamp, stamp::Stamped};
 use eq_network_game::{spells::CastAnswer, stamp::Admitted};
 
 /// How many kinds of command there are.
-const KINDS: usize = 181;
+const KINDS: usize = 182;
 
 /// The kinds the login and world servers take, before any zone session.
 const BEFORE_ZONES: [usize; 5] = [0, 1, 70, 75, 113];
@@ -491,6 +491,10 @@ fn kind(command: &ClientCommand) -> usize {
             command: CastCommand::AskDisciplineReuse,
             ..
         }) => 145,
+        ClientCommand::Casting(Stamped {
+            command: CastCommand::SetOptions { .. },
+            ..
+        }) => 181,
         ClientCommand::Social(Stamped {
             command: SocialCommand::ToggleStance { .. },
             ..
@@ -829,7 +833,7 @@ fn kind(command: &ClientCommand) -> usize {
     clippy::too_many_lines,
     reason = "one literal for each kind of command"
 )]
-fn zone_commands() -> Vec<ClientCommand> {
+pub(super) fn zone_commands() -> Vec<ClientCommand> {
     use eq_network_game::raid::RaidCommand;
     let (session_id, created) = (1, Instant::now());
     let stamp = eq_network_game::stamp::Stamp {
@@ -1500,6 +1504,16 @@ fn zone_commands() -> Vec<ClientCommand> {
                 created,
             }
             .on(CastCommand::AskDisciplineReuse),
+        ),
+        ClientCommand::Casting(
+            Stamp {
+                session_id,
+                created,
+            }
+            .on(CastCommand::SetOptions {
+                request_id: 1,
+                act_while_casting: false,
+            }),
         ),
         ClientCommand::Social(
             Stamp {

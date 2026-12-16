@@ -134,8 +134,11 @@ pub(super) fn stale(
 pub(super) enum Resource {
     /// Casting a spell or item click effect.
     Casting,
+    /// Optional local restrictions while an ordinary cast is held. Enabling
+    /// the explicit departure releases only these, never another resource.
+    CastingCourtesy,
     /// A Bard's own song in flight, under the Titanium program's rules
-    /// (read R49-21d): it holds only what a command waiting on `Casting`
+    /// (read R49-21d): it holds only what a command waiting on `Casting` or `CastingCourtesy`
     /// still waits for during a song (`goes_during_song`).
     Song,
     /// A cast request the server hasn't acknowledged yet: the Titanium
@@ -169,7 +172,13 @@ impl Held {
     /// The hold of a cast in flight.
     #[cfg(test)]
     fn casting(cast_guard: &casting::CastGuard) -> Self {
-        Self(cast_guard.hold().into_iter().collect())
+        Self(
+            cast_guard
+                .hold()
+                .into_iter()
+                .flat_map(|hold| [hold, (Resource::CastingCourtesy, hold.1)])
+                .collect(),
+        )
     }
 
     /// The reason a command must wait, if it needs anything held.
@@ -179,7 +188,11 @@ impl Held {
             .iter()
             .find(|(resource, _)| match resource {
                 Resource::CursorAndStation => touches_cursor_or_station(command),
-                Resource::Song => needs.contains(&Resource::Casting) && !goes_during_song(command),
+                Resource::Song => {
+                    (needs.contains(&Resource::Casting)
+                        || needs.contains(&Resource::CastingCourtesy))
+                        && !goes_during_song(command)
+                }
                 _ => needs.contains(resource),
             })
             .map(|(_, reason)| *reason)
@@ -208,7 +221,8 @@ fn goes_during_song(command: &ClientCommand) -> bool {
         // [I] The answer leaves the song alone; the request's own gate is
         // unread (R49-48 a, 6.542). A forget waits on no cast at all, only
         // on a pending request (R49-34 d).
-        | ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Memorize { .. }, .. }) => true,
+        | ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Memorize { .. }, .. })
+        => true,
         _ => false,
     }
 }
@@ -271,8 +285,8 @@ fn touches_cursor_or_station(command: &ClientCommand) -> bool {
 #[allow(clippy::too_many_lines)] // Keep the exhaustive resource table together.
 pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
     use Resource::{
-        Casting, CursorAndStation, GroundPickup, Inventory, PendingAsk, PendingCast, Shopping,
-        Spellbook,
+        Casting, CastingCourtesy, CursorAndStation, GroundPickup, Inventory, PendingAsk,
+        PendingCast, Shopping, Spellbook,
     };
     match command {
         ClientCommand::Merchant(Stamped { command: MerchantCommand::Shop { open: true, .. }, .. }) => &[Shopping],
@@ -281,27 +295,27 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         // `EQEmu` ignores a strike during a cast. A Bard's song holds
         // `Song` instead, which a strike passes (R49-21d).
         ClientCommand::Skill(Stamped { command: SkillCommand::Use { ability, .. }, .. }) => match ability {
-            Ability::BindWound => &[Casting, Inventory],
+            // Input-specific cast restrictions run in the host before this
+            // common request; a direct skill button has no cast veto.
+            Ability::BindWound => &[Inventory],
             ability if ability.strikes() => &[Casting],
             _ => &[],
         },
-        // The server copies what is worn as a bandolier save arrives, so the
-        // save waits for a cast (6.564 E2, inferred until R49-45 b) and for
-        // a move in flight, which would change what the session copies.
         ClientCommand::Inventory(Stamped { command: InventoryCommand::Use(_) | InventoryCommand::UseBelt(_), .. }) => &[Casting, Inventory, PendingAsk],
-        ClientCommand::Combat(Stamped { command: CombatCommand::Ranged(_), .. })
-        | ClientCommand::Bandolier(Stamped { command: BandolierCommand::Save { .. }, .. }) => &[Casting, Inventory],
-        // A swap moves what the server never confirms: it waits for a
-        // cast, a station and a trader's window as well (6.566, inferred
-        // until R49-45 b).
-        ClientCommand::Bandolier(Stamped { command: BandolierCommand::Swap { .. }, .. }) => &[Casting, Inventory, CursorAndStation, Shopping],
-        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Scribe { .. }, .. }) => &[Casting, Spellbook, Inventory, PendingAsk],
+        ClientCommand::Combat(Stamped { command: CombatCommand::Ranged(_), .. }) => &[Casting, Inventory],
+        // A bandolier save still waits for inventory changes even when
+        // its optional casting restriction is released.
+        ClientCommand::Bandolier(Stamped { command: BandolierCommand::Save { .. }, .. }) => &[CastingCourtesy, Inventory],
+        // A bandolier swap keeps inventory, cursor/station and shopping
+        // restrictions independently of its optional casting restriction.
+        ClientCommand::Bandolier(Stamped { command: BandolierCommand::Swap { .. }, .. }) => &[CastingCourtesy, Inventory, CursorAndStation, Shopping],
+        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Scribe { .. }, .. }) => &[CastingCourtesy, Spellbook, Inventory, PendingAsk],
         // A right click forgets a filled gem at once, even mid-cast, while
         // no request is pending (0x4eccc6, read R49-34 d: Titanium's; the
         // Mac-era and RoF2 programs are taken to match, inferred).
         ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Forget { .. }, .. }) => &[PendingCast, Spellbook, PendingAsk],
-        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Memorize { .. }, .. }) => &[Casting, Spellbook, PendingAsk],
-        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Delete { .. } | SpellbookCommand::Swap { .. }, .. }) => &[Casting, Spellbook],
+        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Memorize { .. }, .. }) => &[CastingCourtesy, Spellbook, PendingAsk],
+        ClientCommand::Spellbook(Stamped { command: SpellbookCommand::Delete { .. } | SpellbookCommand::Swap { .. }, .. }) => &[Spellbook],
         // `EQEmu` and TAKP disconnect a player who moves an item from anywhere
         // but the cursor during a cast that is not a bard song
         // (`Client::Handle_OP_MoveItem`, "Inventory desync"). A Bard's song
@@ -313,7 +327,7 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         }
         // A pickup needs the cursor and its own duplicate-request gate.
         ClientCommand::Item(Stamped { command: ItemCommand::PickUp { .. }, .. }) => &[Inventory, GroundPickup],
-        ClientCommand::Inventory(Stamped { command: InventoryCommand::Drop(_), .. }) => &[Casting, Inventory, GroundPickup],
+        ClientCommand::Inventory(Stamped { command: InventoryCommand::Drop(_), .. }) => &[CastingCourtesy, Inventory, GroundPickup],
         ClientCommand::Inventory(Stamped { command: InventoryCommand::Move(_), .. })
         | ClientCommand::Merchant(Stamped { command: MerchantCommand::Buy { .. } | MerchantCommand::Sell { .. }, .. })
         | ClientCommand::Food(Stamped { command: FoodCommand::Consume { .. }, .. })
@@ -325,9 +339,10 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         // A combine takes the container's contents and puts what was made
         // on the cursor.
         | ClientCommand::Container(Stamped { command: ContainerCommand::Combine { .. }, .. }) => &[Inventory],
-        ClientCommand::Coins(Stamped { command: CoinCommand::Split { .. }, .. })
-        | ClientCommand::Looting(Stamped { command: LootCommand::Open { .. } | LootCommand::Take { .. }, .. })
-        => &[PendingAsk],
+        // The SDK cannot distinguish left, right and automatic loot inputs.
+        // Input-origin courtesy checks belong to the host, like Raid targets.
+        ClientCommand::Looting(Stamped { command: LootCommand::Open { .. } | LootCommand::Take { .. }, .. })
+        | ClientCommand::Coins(Stamped { command: CoinCommand::Split { .. }, .. }) => &[PendingAsk],
         ClientCommand::SelectServer { .. }
         | ClientCommand::SelectCharacter { .. }
         | ClientCommand::GenerateName { .. }
@@ -358,7 +373,7 @@ pub(super) fn needs(command: &ClientCommand) -> &'static [Resource] {
         | ClientCommand::Buff(_)
         // Stopping a cast must work during one, and asking about a
         // discipline's reuse holds nothing: the server answers it.
-        | ClientCommand::Casting(Stamped { command: CastCommand::StopSong | CastCommand::Stop | CastCommand::AskDisciplineReuse, .. })
+        | ClientCommand::Casting(Stamped { command: CastCommand::SetOptions { .. } | CastCommand::StopSong | CastCommand::Stop | CastCommand::AskDisciplineReuse, .. })
         // A yell holds nothing.
         | ClientCommand::Social(_)
         // Nor does a shield: the server keeps its recast.
@@ -508,6 +523,10 @@ pub(super) fn refuse_naming(
 fn refusal(command: &ClientCommand, reason: &str) -> Option<WorldEvent> {
     let error = Some(reason.to_owned());
     Some(match command {
+        ClientCommand::Casting(Stamped { stamp, command: CastCommand::SetOptions { request_id, .. } }) => WorldEvent::CastAnswer(Admitted {
+            session_id: stamp.session_id,
+            event: eq_network_game::spells::CastAnswer::OptionsRefused { request_id: *request_id, reason: reason.into() },
+        }),
         ClientCommand::Zoning(Stamped { stamp: Stamp { session_id, .. }, command: ZoningCommand::FinishLocalPad { revision, .. } }) => WorldEvent::ZoningAnswer(Admitted { session_id: *session_id, event: ZoningAnswer::LocalPadRefused { revision: *revision, reason: reason.into() } }),
         ClientCommand::Step(stamped) => crate::client::motion_refused(stamped.stamp, reason),
         ClientCommand::DeleteCharacter(request) => WorldEvent::CharacterDeletion(eq_network_game::deletion::Update {

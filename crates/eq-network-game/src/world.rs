@@ -11,8 +11,11 @@ pub enum PostureState {
     Standing,
     /// Animation frozen by the server.
     Frozen,
-    /// Kneeling to loot.
+    /// A received kneel, also used for looting. The wire gives no reason.
     Looting,
+    /// The local player's kneel after submitting Bind Wound. This has the
+    /// same appearance as looting, but only this stance stands on a result.
+    Bandaging,
     /// Seated stance.
     Sitting,
     /// Crouched stance.
@@ -21,6 +24,29 @@ pub enum PostureState {
     Lying,
     /// Unsupported server posture, preserving its wire value.
     Unknown(u32),
+}
+
+impl PostureState {
+    /// Why the stance prevents voluntary movement. The session and the
+    /// host use this same decision. Passive travel remains available.
+    #[must_use]
+    pub const fn movement_refusal(self, holds_lying_still: bool) -> Option<&'static str> {
+        match self {
+            Self::Lying if holds_lying_still => Some("The player lies on the ground"),
+            Self::Bandaging => Some("The player kneels to bind wounds"),
+            _ => None,
+        }
+    }
+
+    /// A repeated report of the same kneel cannot identify its cause.
+    /// Keep a known local bandage until the posture actually changes.
+    #[must_use]
+    pub const fn reported_over(self, previous: Option<Self>) -> Self {
+        match (self, previous) {
+            (Self::Looting, Some(Self::Bandaging)) => Self::Bandaging,
+            _ => self,
+        }
+    }
 }
 
 impl From<u32> for PostureState {
@@ -628,7 +654,7 @@ pub enum Capability {
     /// Explicit cancellation of an ordinary beneficial buff.
     CancellingBuffs,
     /// Opt-in gameplay departures from the official client (movement and
-    /// memorization options), offered only where the server type permits
+    /// memorization and casting options), offered only where the server type permits
     /// them; a public server lists it only while the owner tests them.
     GameplayDepartures,
     /// Firing a bow or throwing a weapon once at the current target.

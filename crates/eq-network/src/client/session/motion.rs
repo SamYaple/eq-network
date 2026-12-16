@@ -418,10 +418,12 @@ fn hold(
     }
 }
 
-/// Whether the player lies where the generation's program moves nothing
-/// ([`eq_network_game::feign::LyingRules::holds_still`]).
-fn lies_still(world: &World, out: &Out<'_, '_>) -> bool {
-    out.wire.dialect().lying().holds_still && world.posture.current() == Some(PostureState::Lying)
+/// The same posture rule governs movement and the jump key.
+fn posture_refusal(world: &World, out: &Out<'_, '_>) -> Option<&'static str> {
+    world
+        .posture
+        .current()
+        .and_then(|stance| stance.movement_refusal(out.wire.dialect().lying().holds_still))
 }
 
 /// Whether the player ducks where the generation's program moves them
@@ -1111,7 +1113,7 @@ impl Motion {
         if let Some(reason) = world.posture.input_refusal(&command) {
             return actions::refuse(&command, reason, out.log);
         }
-        let lying = lies_still(world, out);
+        let held = posture_refusal(world, out);
         let Some(motion) = world.body.write(&OWNER).motion.as_mut() else {
             return actions::refuse(&command, "The player cannot move yet", out.log);
         };
@@ -1167,15 +1169,15 @@ impl Motion {
                     },
                 })));
         }
-        // The program moves nothing while the player lies and stands no one
-        // to move (read R19 c), so a step that goes anywhere is refused and
+        // A held posture refuses voluntary steps and stands no one to
+        // move, so a step that goes anywhere is refused and
         // no stand is sent. A fall, a lift's carry and a turn alone go on:
         // mouse look turns a lying player in the chase views.
         // A rider's point always changes while its carrier travels: aboard,
         // a step moves only when it leaves the rider's place on the carrier.
         let moves = (to.x, to.y, to.z) != (from.x, from.y, from.z)
             && !motion.rider_keeps_place(stamped, &world.carriers);
-        if lying && !passive && (moves || ground.is_some()) {
+        if let Some(reason) = held.filter(|_| !passive && (moves || ground.is_some())) {
             return out
                 .log
                 .send(ClientEvent::World(WorldEvent::MotionAnswer(Admitted {
@@ -1183,7 +1185,7 @@ impl Motion {
                     event: MotionAnswer::Sent {
                         created: stamp.created,
                         position: from,
-                        refused: Some("The player lies on the ground".into()),
+                        refused: Some(reason.into()),
                     },
                 })));
         }
@@ -1385,8 +1387,8 @@ impl Motion {
         }
         // Jumping waits on the can-move flag, off while the player lies
         // (read R19 c).
-        if lies_still(world, out) {
-            return out.log.diagnostic("Rejected jump: the player lies".into());
+        if let Some(reason) = posture_refusal(world, out) {
+            return out.log.diagnostic(format!("Rejected jump: {reason}"));
         }
         // Nor does a seated player or a looter jump, and nothing stands them
         // for it (read R19 c); auto-stand is for forward only.
