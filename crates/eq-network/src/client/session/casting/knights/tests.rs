@@ -1,5 +1,8 @@
 use super::*;
-use eq_network_game::{spells::CastCommand, stamp::Stamp};
+use eq_network_game::{
+    spells::{CastCommand, CastProducerKey, CastProducerOutcome},
+    stamp::Stamp,
+};
 
 use crate::client::session::{
     feature::{testing, Feature},
@@ -22,7 +25,11 @@ fn self_heal_requires_the_right_class_and_settled_target() {
                 session_id: 5,
                 created: Instant::now(),
             }
-            .on(CastCommand::KnightAbility { ability, target }),
+            .on(CastCommand::KnightAbility {
+                request_id: 1,
+                ability,
+                target,
+            }),
         )
     };
     let selected = world.target.state();
@@ -98,6 +105,7 @@ fn titanium_refuses_a_knights_special_while_the_player_lies() {
             created: Instant::now(),
         }
         .on(CastCommand::KnightAbility {
+            request_id: 1,
             ability: KnightAbility::LayOnHands,
             target: world.target.state(),
         }),
@@ -113,6 +121,13 @@ fn titanium_refuses_a_knights_special_while_the_player_lies() {
                     spell_id: 87,
                     string_id: Some(0x3099),
                     ..
+                },
+                ..
+            })),
+            ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+                event: CastAnswer::ProducerSettled {
+                    producer: CastProducerKey::KnightAbility { request_id: 1 },
+                    outcome: CastProducerOutcome::Refused { .. },
                 },
                 ..
             })),
@@ -247,7 +262,11 @@ fn with_the_installed_recast_the_press_waits_the_gem_and_not_the_server() {
                         session_id: 5,
                         created: at,
                     }
-                    .on(CastCommand::KnightAbility { ability, target }),
+                    .on(CastCommand::KnightAbility {
+                        request_id: 1,
+                        ability,
+                        target,
+                    }),
                 ),
                 ability,
                 target,
@@ -325,7 +344,11 @@ fn a_sent_knight_ability_can_be_sent_again_after_the_same_admission_estimate() {
                         session_id: 5,
                         created: at,
                     }
-                    .on(CastCommand::KnightAbility { ability, target }),
+                    .on(CastCommand::KnightAbility {
+                        request_id: 1,
+                        ability,
+                        target,
+                    }),
                 ),
                 ability,
                 target,
