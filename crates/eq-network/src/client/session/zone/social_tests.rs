@@ -19,13 +19,17 @@ struct Visit {
 
 impl Visit {
     fn new() -> Self {
+        Self::new_on(crate::client::ServerProtocol::Project1999)
+    }
+
+    fn new_on(protocol: crate::client::ServerProtocol) -> Self {
         let mut world = World::new(5);
         *world.own_spawn = Some(7);
         world.player.admit(testing::player(7));
         *world.admitted.write(&super::OWNER) = Some(Instant::now());
         world.spawns.insert(testing::spawn(8, SpawnKind::Player));
         world.spawns.insert(testing::spawn(9, SpawnKind::Npc));
-        let server = servers::server_type(crate::client::ServerProtocol::Project1999);
+        let server = servers::server_type(protocol);
         let features = Features::new(server, "Tester", eq_network_game::food::AutoEat::default());
         Self { features, world }
     }
@@ -41,7 +45,29 @@ impl Visit {
     }
 
     fn packet(&mut self, opcode: u16, body: &[u8]) -> testing::Outcome<Result<Option<ZoneExit>>> {
-        self.hear(eq_network_game::message::titanium(opcode, body))
+        self.packet_on(crate::client::ServerProtocol::Project1999, opcode, body)
+    }
+
+    fn packet_on(
+        &mut self,
+        protocol: crate::client::ServerProtocol,
+        opcode: u16,
+        body: &[u8],
+    ) -> testing::Outcome<Result<Option<ZoneExit>>> {
+        let server = servers::server_type(protocol);
+        testing::run_on(server.wire(), |out| {
+            out.log.begin_stage(crate::client::GapStage::Zone)?;
+            let mut unheard = Unheard::new(Stage::Zone);
+            let messages = read_world_received(
+                server.wire(),
+                opcode,
+                body,
+                server.item_rules(),
+                &self.world,
+            )
+            .sift(&mut unheard, server.wire(), (opcode, body), out.log)?;
+            hear_received(messages, &mut self.features, &mut self.world, out, true)
+        })
     }
 }
 
@@ -241,5 +267,403 @@ fn p99_listing_submits_without_replacing_received_listing() {
             ))
             .sent,
         [titanium_anonymity(7, Anonymity::Roleplaying).unwrap()]
+    );
+}
+
+fn appearance_body(spawn_id: u16, kind: u16, value: u32) -> Vec<u8> {
+    spawn_id
+        .to_le_bytes()
+        .into_iter()
+        .chain(kind.to_le_bytes())
+        .chain(value.to_le_bytes())
+        .collect()
+}
+
+#[test]
+fn titanium_zero_anonymity_receipt_updates_only_the_current_own_listing() {
+    use crate::client::ServerProtocol::{EqEmu, Project1999};
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    for protocol in [Project1999, EqEmu] {
+        for (value, expected) in [
+            (0, Anonymity::Open),
+            (1, Anonymity::Anonymous),
+            (2, Anonymity::Roleplaying),
+        ] {
+            let mut visit = Visit::new_on(protocol);
+            visit
+                .world
+                .spawns
+                .insert(testing::spawn(7, SpawnKind::Player));
+            // Start from a different received value, including for Open.
+            let initial_value = if value == 2 { 1 } else { 2 };
+            let initial = visit.packet_on(
+                protocol,
+                APPEARANCE_OPCODE,
+                &appearance_body(7, 21, initial_value),
+            );
+            initial.result.unwrap();
+            let received =
+                visit.packet_on(protocol, APPEARANCE_OPCODE, &appearance_body(0, 21, value));
+            assert!(received.result.unwrap().is_none());
+            assert_eq!(received.sent, []);
+            assert_eq!(received.unreliable, []);
+            assert!(matches!(received.events.as_slice(), [
+                ClientEvent::World(WorldEvent::Listing {
+                    spawn_id: 7,
+                    change: ListingChange::Anonymity(actual),
+                })
+            ] if *actual == expected));
+            assert_eq!(
+                visit.world.player.as_ref().unwrap().listing.anonymity,
+                expected
+            );
+            assert_eq!(
+                visit.world.spawns.get(7).unwrap().listing.anonymity,
+                expected
+            );
+            assert_eq!(
+                visit.world.spawns.get(8).unwrap().listing.anonymity,
+                Anonymity::Open
+            );
+        }
+    }
+}
+
+#[test]
+fn titanium_nonzero_anonymity_receipts_keep_their_named_actor() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    for spawn_id in [8, 42, 7] {
+        let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(spawn_id, 21, 1));
+        assert!(received.result.unwrap().is_none());
+        assert!(matches!(received.events.as_slice(), [
+            ClientEvent::World(WorldEvent::Listing {
+                spawn_id: actual,
+                change: ListingChange::Anonymity(Anonymity::Anonymous),
+            })
+        ] if *actual == spawn_id));
+        assert_eq!(
+            visit.world.player.as_ref().unwrap().listing.anonymity,
+            if spawn_id == 7 {
+                Anonymity::Anonymous
+            } else {
+                Anonymity::Open
+            }
+        );
+    }
+    assert_eq!(
+        visit.world.spawns.get(8).unwrap().listing.anonymity,
+        Anonymity::Anonymous
+    );
+    assert!(visit.world.spawns.get(42).is_none());
+}
+
+#[test]
+fn titanium_zero_anonymity_requires_a_complete_current_admission() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    for (ready, own, player) in [
+        (false, None, None),
+        (false, Some(7), Some(7)),
+        (true, None, Some(7)),
+        (true, Some(7), None),
+        (true, Some(0), Some(7)),
+        (true, Some(7), Some(8)),
+    ] {
+        let mut visit = Visit::new();
+        visit.world = World::new(6);
+        *visit.world.own_spawn = own;
+        if let Some(player) = player {
+            visit.world.player.admit(testing::player(player));
+        }
+        if ready {
+            *visit.world.admitted.write(&super::OWNER) = Some(Instant::now());
+        }
+        let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 2));
+        assert!(received.result.unwrap().is_none());
+        assert_eq!(received.sent, []);
+        assert!(!received.events.iter().any(|event| matches!(
+            event,
+            ClientEvent::World(WorldEvent::Listing { .. } | WorldEvent::ListingAnswer(_))
+        )));
+        assert!(visit
+            .world
+            .player
+            .as_ref()
+            .is_none_or(|player| player.listing.anonymity == Anonymity::Open));
+    }
+}
+
+#[test]
+fn titanium_zero_anonymity_before_admission_is_not_replayed() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    *visit.world.admitted.write(&super::OWNER) = None;
+    let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 2));
+    assert!(received.result.unwrap().is_none());
+    *visit.world.admitted.write(&super::OWNER) = Some(Instant::now());
+    let settled = visit.hear(Vec::new());
+    assert!(settled.result.unwrap().is_none());
+    assert!(
+        settled.events.is_empty(),
+        "A pre-admission listing must not be replayed after admission"
+    );
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+}
+
+#[test]
+fn titanium_zero_appearance_resolution_does_not_cover_other_kinds_or_lengths() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    for kind in [1, 3, 14, 18, 20, 22, 23, 24, 43, 0xffff] {
+        let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, kind, 1));
+        assert!(received.result.unwrap().is_none());
+        assert_eq!(received.sent, []);
+        assert!(!received
+            .events
+            .iter()
+            .any(|event| matches!(event, ClientEvent::World(_))));
+    }
+    for length in [0, 4, 7, 9] {
+        let mut body = appearance_body(0, 21, 2);
+        body.resize(length, 0);
+        let received = visit.packet(APPEARANCE_OPCODE, &body);
+        assert!(received.result.unwrap().is_none());
+        assert!(!received
+            .events
+            .iter()
+            .any(|event| matches!(event, ClientEvent::World(_))));
+    }
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+}
+
+#[test]
+fn other_generations_do_not_resolve_zero_anonymity() {
+    use crate::client::ServerProtocol::{EqEmuRof2, Quarm, Takp};
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    for protocol in [Quarm, Takp, EqEmuRof2] {
+        let mut visit = Visit::new_on(protocol);
+        for opcode in [
+            APPEARANCE_OPCODE,
+            eq_network_game::quarm::ZONE_SPAWN_APPEARANCE,
+        ] {
+            let received = visit.packet_on(protocol, opcode, &appearance_body(0, 21, 2));
+            assert!(received.result.unwrap().is_none());
+            assert_eq!(received.sent, []);
+            assert!(!received
+                .events
+                .iter()
+                .any(|event| matches!(event, ClientEvent::World(_))));
+        }
+        assert_eq!(
+            visit.world.player.as_ref().unwrap().listing.anonymity,
+            Anonymity::Open
+        );
+    }
+}
+
+#[test]
+fn p99_zero_anonymity_receipt_is_distinct_from_a_requested_change() {
+    use eq_network_game::listing::{titanium_anonymity, APPEARANCE_OPCODE};
+
+    let mut visit = Visit::new();
+    let requested = visit.command(ClientCommand::Listing(
+        Stamp::now(5).on(ListingCommand::ToggleAnonymous),
+    ));
+    assert_eq!(
+        requested.sent,
+        [titanium_anonymity(7, Anonymity::Anonymous).unwrap()]
+    );
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+    assert!(matches!(
+        requested.events.as_slice(),
+        [ClientEvent::World(WorldEvent::ListingAnswer(Admitted {
+            session_id: 5,
+            event: ListingAnswer::Requested {
+                change: ListingChange::Anonymity(Anonymity::Anonymous)
+            },
+        }))]
+    ));
+    let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 2));
+    assert!(received.result.unwrap().is_none());
+    assert!(matches!(
+        received.events.as_slice(),
+        [ClientEvent::World(WorldEvent::Listing {
+            spawn_id: 7,
+            change: ListingChange::Anonymity(Anonymity::Roleplaying)
+        })]
+    ));
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Roleplaying
+    );
+    // A receipt updates the listing but does not waive the send interval.
+    let next = testing::run(|out| {
+        out.now += super::super::listing::SETTLING;
+        let stamp = Stamp {
+            session_id: 5,
+            created: out.now,
+        };
+        let toggle = ClientCommand::Listing(stamp.on(ListingCommand::ToggleRoleplay));
+        apply_commands(&[toggle], &mut visit.features, &mut visit.world, out, true)
+    });
+    assert!(next.result.unwrap().is_none());
+    assert_eq!(next.sent, [titanium_anonymity(7, Anonymity::Open).unwrap()]);
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Roleplaying
+    );
+}
+
+#[test]
+fn a_new_titanium_admission_resolves_zero_to_its_own_actor() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    visit.world = World::new(6);
+    *visit.world.own_spawn = Some(19);
+    visit.world.player.admit(testing::player(19));
+    *visit.world.admitted.write(&super::OWNER) = Some(Instant::now());
+    visit
+        .world
+        .spawns
+        .insert(testing::spawn(19, SpawnKind::Player));
+    visit
+        .world
+        .spawns
+        .insert(testing::spawn(7, SpawnKind::Player));
+    let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 1));
+    assert!(received.result.unwrap().is_none());
+    assert!(matches!(
+        received.events.as_slice(),
+        [ClientEvent::World(WorldEvent::Listing {
+            spawn_id: 19,
+            change: ListingChange::Anonymity(Anonymity::Anonymous),
+        })]
+    ));
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Anonymous
+    );
+    assert_eq!(
+        visit.world.spawns.get(19).unwrap().listing.anonymity,
+        Anonymity::Anonymous
+    );
+    assert_eq!(
+        visit.world.spawns.get(7).unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+}
+
+fn assert_appearance_rejection_gap(events: &[ClientEvent], length: usize, reason: &str) {
+    use crate::client::{GapKind, GapStage, ServerProtocol};
+
+    let [ClientEvent::Gap(gap), ClientEvent::Diagnostic(diagnostic)] = events else {
+        panic!("expected the existing immediate gap then diagnostic, got {events:?}");
+    };
+    let error = format!("{reason} (opcode=0x7c32, payload_len={length})");
+    assert_eq!(gap.stage, GapStage::Zone);
+    assert_eq!(gap.dialect, eq_network_game::GameDialect::Titanium);
+    assert_eq!(gap.server, ServerProtocol::Project1999);
+    assert_eq!(gap.zone, ""); // This fixture has not received a zone name.
+    assert_eq!(gap.opcode, eq_network_game::listing::APPEARANCE_OPCODE);
+    assert_eq!(gap.name, Some("OP_SpawnAppearance"));
+    assert_eq!(gap.count, 1);
+    assert_eq!(gap.min_length, length);
+    assert_eq!(gap.max_length, length);
+    assert!(
+        matches!(&gap.kind, GapKind::Unreadable { part, error: actual }
+        if part == "World update" && actual == &error)
+    );
+    assert_eq!(diagnostic, &format!("World update rejected: {error}"));
+}
+
+#[test]
+fn titanium_rejected_zero_anonymity_reaches_the_existing_gap_stream() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    for ready in [false, true] {
+        let mut visit = Visit::new();
+        if ready {
+            // Readiness alone cannot authorize a mismatched own identity.
+            visit.world.player.admit(testing::player(8));
+        } else {
+            *visit.world.admitted.write(&super::OWNER) = None;
+        }
+        let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 2));
+        assert!(received.result.unwrap().is_none());
+        assert_eq!(received.sent, []);
+        assert_eq!(received.unreliable, []);
+        assert_appearance_rejection_gap(&received.events, 8, "invalid appearance spawn ID");
+        assert_eq!(
+            visit.world.player.as_ref().unwrap().listing.anonymity,
+            Anonymity::Open
+        );
+        assert_eq!(
+            visit.world.spawns.get(8).unwrap().listing.anonymity,
+            Anonymity::Open
+        );
+    }
+}
+
+#[test]
+fn titanium_accepted_zero_anonymity_does_not_report_a_rejection_gap() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    let received = visit.packet(APPEARANCE_OPCODE, &appearance_body(0, 21, 2));
+    assert!(received.result.unwrap().is_none());
+    assert_eq!(received.sent, []);
+    assert_eq!(received.unreliable, []);
+    assert!(matches!(
+        received.events.as_slice(),
+        [ClientEvent::World(WorldEvent::Listing {
+            spawn_id: 7,
+            change: ListingChange::Anonymity(Anonymity::Roleplaying),
+        })]
+    ));
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Roleplaying
+    );
+    assert_eq!(
+        visit.world.spawns.get(8).unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+}
+
+#[test]
+fn titanium_malformed_anonymity_keeps_its_existing_gap_reason() {
+    use eq_network_game::listing::APPEARANCE_OPCODE;
+
+    let mut visit = Visit::new();
+    let mut body = appearance_body(0, 21, 2);
+    assert_eq!(body.pop(), Some(0));
+    let received = visit.packet(APPEARANCE_OPCODE, &body);
+    assert!(received.result.unwrap().is_none());
+    assert_eq!(received.sent, []);
+    assert_eq!(received.unreliable, []);
+    assert_appearance_rejection_gap(&received.events, 7, "invalid appearance length");
+    assert_eq!(
+        visit.world.player.as_ref().unwrap().listing.anonymity,
+        Anonymity::Open
+    );
+    assert_eq!(
+        visit.world.spawns.get(8).unwrap().listing.anonymity,
+        Anonymity::Open
     );
 }
