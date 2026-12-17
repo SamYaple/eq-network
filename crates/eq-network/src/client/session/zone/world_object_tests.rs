@@ -459,3 +459,77 @@ fn eqmac_snapshot_cancels_the_wait_without_making_a_late_refusal_answer_a_new_pi
         assert_eq!(features.holds(&world, Instant::now()), []);
     }
 }
+
+fn ambiguous_item_click_fixture() -> (Features, World) {
+    let server = servers::server_type(ServerProtocol::Project1999);
+    let mut features = Features::new(server, "Tester", eq_network_game::food::AutoEat::default());
+    let mut world = World::new(5);
+    *world.admitted.write(&super::OWNER) = Some(Instant::now());
+    *world.own_spawn = Some(7);
+    world.player.admit(testing::player(7));
+    let mut inventory = eq_network_game::inventory::Inventory::default();
+    inventory.apply(eq_network_game::inventory::InventoryUpdate::Snapshot(
+        Vec::new(),
+    ));
+    *world.inventory = inventory.into();
+    let placed = Message::Event(WorldEvent::Objects(ObjectUpdate::Spawn(
+        eq_network_game::objects::GroundObject {
+            drop_id: 71,
+            model: "IT63_ACTORDEF".into(),
+            object_type: 0,
+            position: eq_network_game::world::Position::default(),
+        },
+    )));
+    features.admit(&placed, &mut world, Instant::now()).unwrap();
+    (features, world)
+}
+
+fn ordinary_open_answer() -> Vec<Message> {
+    let mut body = vec![0; 92];
+    for (offset, value) in [(0, 7_u32), (4, 71), (8, 1), (12, 17), (20, 1)] {
+        body[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    body[28..33].copy_from_slice(b"Forge");
+    read(
+        ServerProtocol::Project1999,
+        eq_network_game::objects::CONTAINER_OPCODE,
+        &body,
+    )
+}
+
+#[test]
+fn ground_item_click_can_receive_matching_ordinary_container_answer() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let command = ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    let sent =
+        testing::run(|out| apply_commands_now(&[command], &mut features, &mut world, out, true));
+    sent.result.unwrap();
+    assert_eq!(sent.sent.len(), 1);
+    assert_eq!(sent.sent[0].opcode, eq_network_game::objects::CLICK_OPCODE);
+    let opened =
+        testing::run(|out| hear(ordinary_open_answer(), &mut features, &mut world, out, true));
+    opened.result.unwrap();
+    assert!(
+        opened.sent.is_empty(),
+        "a matching answer to the actual object click is asked for"
+    );
+    assert!(opened.events.iter().any(|event| matches!(event,
+        ClientEvent::World(WorldEvent::Objects(ObjectUpdate::Container(view)))
+            if view.drop_id == 71 && view.player_id == 7 && view.open)));
+}
+
+#[test]
+fn a_container_answer_without_an_object_click_still_closes_and_is_not_published() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let opened =
+        testing::run(|out| hear(ordinary_open_answer(), &mut features, &mut world, out, true));
+    opened.result.unwrap();
+    assert_eq!(opened.sent.len(), 1);
+    assert_eq!(
+        opened.sent[0].opcode,
+        eq_network_game::objects::CONTAINER_OPCODE
+    );
+    assert!(!opened.events.iter().any(|event| matches!(event,
+        ClientEvent::World(WorldEvent::Objects(ObjectUpdate::Container(view))) if view.open)));
+    assert!(!world.container.is_open());
+}
