@@ -827,6 +827,17 @@ An expired P99 result retains ownership of its untagged reply until it
 arrives or the admission ends. The held result does not extend the
 inventory action hold.
 
+## Bind Wound posture
+
+A successfully submitted Titanium Bind Wound from standing sends the bandage
+request followed by its kneeling posture. The local `PostureState::Bandaging`
+refuses voluntary movement until a terminal bandage reply or the existing
+result safety timeout releases it. The timeout is not a confirmed outcome and
+does not relax stock custody or untagged-result ownership. A seated start sends
+no extra posture and stays seated on the reply. Other generations retain their
+existing posture behavior. Feign and stay-seated-on-hit options do not bypass
+this standing-player kneel.
+
 ## Station custody
 
 `InventoryUpdate::WorldDetached` retires the displaced station's local

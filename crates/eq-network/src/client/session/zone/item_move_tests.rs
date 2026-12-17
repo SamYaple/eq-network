@@ -2143,3 +2143,163 @@ fn consecutive_explicit_destroys_follow_real_pickup_sends_without_settlement() {
 }
 
 mod queued;
+
+/// Grant real provider movement inputs before exercising a bind and its steps.
+fn bandage_movement_fixture(protocol: ServerProtocol) -> (Features, World) {
+    use eq_network_game::movement::{MotionAnswer, MotionCommand, SpeedInputState, SpeedInputs};
+    let mut bandage = stack(22, 2);
+    bandage.rules.item_type = eq_network_game::bind_wound::BANDAGE;
+    let (mut features, mut world) = setup(protocol, vec![bandage]);
+    world.player.corrected().unwrap().run_speed = 0.7;
+    world.player.corrected().unwrap().walk_speed = 0.3;
+    let pending = testing::run_on(servers::server_type(protocol).wire(), |out| {
+        settle(&mut features, &mut world, out, true)
+    });
+    pending.result.unwrap();
+    let revision = pending
+        .events
+        .iter()
+        .rev()
+        .find_map(|event| match event {
+            ClientEvent::World(WorldEvent::MotionAnswer(Admitted {
+                event: MotionAnswer::SpeedInputsRequired { revision },
+                ..
+            })) => Some(*revision),
+            _ => None,
+        })
+        .expect("normal admission requests movement inputs");
+    let inputs = ClientCommand::Motion(Stamp::now(5).on(MotionCommand::SpeedInputs {
+        revision,
+        report_id: 1,
+        state: SpeedInputState::Ready(SpeedInputs {
+            eqmac_fatigue: None,
+            rate: 0,
+            weight: 0,
+            capacity: 100,
+        }),
+    }));
+    testing::run_on(servers::server_type(protocol).wire(), |out| {
+        apply_commands_now(&[inputs], &mut features, &mut world, out, true)
+    })
+    .result
+    .unwrap();
+    assert!(world.body.motion_mut().unwrap().calibration().is_some());
+    (features, world)
+}
+
+fn bandage_walk(
+    protocol: ServerProtocol,
+    features: &mut Features,
+    world: &mut World,
+    created: Instant,
+) -> testing::Outcome<Result<Option<ZoneExit>>> {
+    use eq_network_game::{
+        movement::{MovementMode, MovementRequest, StepCommand},
+        world::Position,
+    };
+    let step = ClientCommand::Step(
+        Stamp {
+            session_id: 5,
+            created,
+        }
+        .on(StepCommand::Move(MovementRequest::new(
+            MovementMode::Forward,
+            Position {
+                x: 0.1,
+                ..Position::default()
+            },
+        ))),
+    );
+    testing::run_on(servers::server_type(protocol).wire(), |out| {
+        out.now = created;
+        apply_commands(&[step], features, world, out, true)
+    })
+}
+
+#[test]
+fn standing_titanium_bandage_refuses_real_motion_until_terminal_reply() {
+    use eq_network_game::{
+        abilities::Ability,
+        bind_wound,
+        movement::MotionAnswer,
+        world::{PostureState, SpawnKind},
+    };
+    use std::time::Duration;
+    // P99 keeps its existing self-only admission; ordinary Titanium also targets another player.
+    for (protocol, target) in [
+        (ServerProtocol::Project1999, 7),
+        (ServerProtocol::EqEmu, 7),
+        (ServerProtocol::EqEmu, 46),
+    ] {
+        let wire = servers::server_type(protocol).wire();
+        let (mut features, mut world) = bandage_movement_fixture(protocol);
+        world.spawns.insert(testing::spawn(46, SpawnKind::Player));
+        world.posture.observed(PostureState::Standing);
+        let start = testing::run_on(wire, |out| {
+            hear(
+                vec![Message::Event(WorldEvent::Target(Some(target)))],
+                &mut features,
+                &mut world,
+                out,
+                true,
+            )?;
+            let bind = ClientCommand::Skill(Stamp::now(5).on(SkillCommand::Use {
+                target: Some(world.target.state()),
+                ability: Ability::BindWound,
+                in_liquid: false,
+            }));
+            apply_commands_now(&[bind], &mut features, &mut world, out, true)
+        });
+        start.result.unwrap();
+        assert_eq!(
+            start.sent,
+            [bind_wound::encode(target), testing::bandage_kneel()]
+        );
+        let base = Instant::now();
+        let held = bandage_walk(
+            protocol,
+            &mut features,
+            &mut world,
+            base + Duration::from_millis(50),
+        );
+        held.result.unwrap();
+        assert!(held.sent.is_empty() && held.unreliable.is_empty());
+        assert!(held.events.iter().any(|event| matches!(event,
+            ClientEvent::World(WorldEvent::MotionAnswer(Admitted {
+                event: MotionAnswer::Sent { refused: Some(reason), .. }, ..
+            })) if reason == "The player kneels to bind wounds"
+        )));
+        let released = testing::run_on(wire, |out| {
+            out.now = base + Duration::from_millis(75);
+            hear(
+                wire.messages(
+                    bind_wound::OPCODE,
+                    &[0, 0, 0, 0, 7, 0, 0, 0],
+                    servers::server_type(protocol).item_rules(),
+                ),
+                &mut features,
+                &mut world,
+                out,
+                true,
+            )
+        });
+        released.result.unwrap();
+        assert_eq!(world.posture.current(), Some(PostureState::Standing));
+        let moving = bandage_walk(
+            protocol,
+            &mut features,
+            &mut world,
+            base + Duration::from_millis(100),
+        );
+        moving.result.unwrap();
+        assert!(moving.events.iter().any(|event| matches!(event,
+            ClientEvent::World(WorldEvent::MotionAnswer(Admitted {
+                event: MotionAnswer::Sent { position, refused: None, .. }, ..
+            })) if position.x > 0.0
+        )));
+        assert!(world
+            .body
+            .position()
+            .is_some_and(|position| position.x > 0.0));
+    }
+}

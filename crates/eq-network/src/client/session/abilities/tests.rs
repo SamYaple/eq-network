@@ -441,40 +441,40 @@ fn titanium_bandages_then_kneels_and_stands_once_on_each_terminal_reply() {
 }
 
 #[test]
-fn a_seated_or_opted_out_bandager_never_sends_a_posture() {
+fn a_seated_bandager_stays_seated_with_other_posture_departures() {
     use eq_network_game::movement::{MotionSession, MovementOptions, PostureOptions};
-    for (stance, skip) in [
-        (PostureState::Sitting, false),
-        (PostureState::Sitting, true),
-        (PostureState::Standing, true),
-    ] {
-        let now = Instant::now();
-        let mut world = bandager();
-        let mut motion =
-            MotionSession::new(world.session_id(), 7, Position::default(), now).unwrap();
-        motion
-            .set_options(
-                MovementOptions {
-                    posture: PostureOptions {
-                        bandage_standing: skip,
-                        ..PostureOptions::default()
+    for (feign_standing, stay_seated_when_hit) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        for target in [7, 46] {
+            let now = Instant::now();
+            let mut world = bandager();
+            let mut motion = MotionSession::new(5, 7, Position::default(), now).unwrap();
+            motion
+                .set_options(
+                    MovementOptions {
+                        posture: PostureOptions {
+                            feign_standing,
+                            stay_seated_when_hit,
+                        },
+                        ..MovementOptions::default()
                     },
-                    ..MovementOptions::default()
-                },
-                now,
-            )
-            .unwrap();
-        world.body.admit(motion);
-        world.posture.observed(stance);
-        let mut abilities = Abilities::default();
-        let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
-        start.result.unwrap();
-        assert_eq!(start.sent, [bind_wound::encode(7)]);
-        assert!(abilities.waiting(Ability::BindWound, now));
-        let end = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
-        end.result.unwrap();
-        assert_eq!(end.sent, []);
-        assert_eq!(world.posture.current(), Some(stance));
+                    now,
+                )
+                .unwrap();
+            world.body.admit(motion);
+            world.posture.observed(PostureState::Sitting);
+            *world.target = Target::from(target);
+            let mut abilities = Abilities::default();
+            let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
+            start.result.unwrap();
+            assert_eq!(start.sent, [bind_wound::encode(target)]);
+            assert!(abilities.waiting(Ability::BindWound, now));
+            let end = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
+            end.result.unwrap();
+            assert_eq!(end.sent, []);
+            assert_eq!(world.posture.current(), Some(PostureState::Sitting));
+        }
     }
 }
 
@@ -718,4 +718,51 @@ fn strikes_share_a_timer_and_other_abilities_keep_their_own() {
     assert_eq!(outcome.sent, [Ability::Bash.encode(42).unwrap()]);
     let outcome = try_ability(&mut Abilities::default(), &mut world, Ability::Hide, now);
     assert_eq!(refused(&outcome.events), ["You do not have that ability"]);
+}
+
+#[test]
+fn standing_bandage_kneel_is_independent_of_other_posture_departures() {
+    use eq_network_game::movement::{MotionSession, MovementOptions, PostureOptions};
+    for (feign_standing, stay_seated_when_hit) in
+        [(false, false), (true, false), (false, true), (true, true)]
+    {
+        for target in [7, 46] {
+            let now = Instant::now();
+            let mut world = bandager();
+            let mut motion = MotionSession::new(5, 7, Position::default(), now).unwrap();
+            motion
+                .set_options(
+                    MovementOptions {
+                        posture: PostureOptions {
+                            feign_standing,
+                            stay_seated_when_hit,
+                        },
+                        ..MovementOptions::default()
+                    },
+                    now,
+                )
+                .unwrap();
+            world.body.admit(motion);
+            world.posture.observed(PostureState::Standing);
+            *world.target = Target::from(target);
+            let mut abilities = Abilities::default();
+            let start = try_ability(&mut abilities, &mut world, Ability::BindWound, now);
+            start.result.unwrap();
+            assert_eq!(
+                start.sent,
+                [bind_wound::encode(target), testing::bandage_kneel()]
+            );
+            assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
+            let end = reply_to_bandage(&mut abilities, &mut world, BindWoundUpdate::Released);
+            end.result.unwrap();
+            assert_eq!(
+                end.sent,
+                [eq_network_game::command::titanium_posture(
+                    7,
+                    eq_network_game::command::Posture::Standing
+                )
+                .unwrap()]
+            );
+        }
+    }
 }
