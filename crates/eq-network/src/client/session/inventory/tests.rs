@@ -3389,3 +3389,123 @@ fn a_mac_practice_takes_coins_as_the_server_does_or_leaves_the_purse_unknown() {
         }))]
     ));
 }
+
+fn manual_meal_submissions(events: &[ClientEvent]) -> Vec<(u64, serde_json::Value)> {
+    events
+        .iter()
+        .filter_map(|event| {
+            let ClientEvent::World(WorldEvent::FoodAnswer(answer)) = event else {
+                return None;
+            };
+            // Serialization lets this witness compile before the additive answer exists.
+            let value = serde_json::to_value(&answer.event).unwrap();
+            value
+                .get("ManualSubmitted")
+                .cloned()
+                .map(|meal| (answer.session_id, meal))
+        })
+        .collect()
+}
+
+#[test]
+fn manual_meal_submission_captures_the_sent_item_before_deduction() {
+    use eq_network_game::food::{consume, Meal};
+    for (slot, meal, label) in [
+        (InventorySlot(22), Meal::Food, "Apple"),
+        (InventorySlot(23).child(0).unwrap(), Meal::Drink, "Water"),
+    ] {
+        let (mut belongings, mut world) = fed(4000, 4000);
+        let mut named = world.inventory.items()[&slot].clone();
+        named.details.name = label.into();
+        world.inventory.0.apply(InventoryUpdate::Set(vec![named]));
+        let command = ClientCommand::Food(Stamp::now(5).on(FoodCommand::Consume { slot }));
+        let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
+        outcome.result.unwrap();
+        assert_eq!(outcome.sent, [consume(slot, meal, true)]);
+        assert_eq!(
+            manual_meal_submissions(&outcome.events),
+            [(5, serde_json::json!({"meal": meal, "name": label}))]
+        );
+        assert_eq!(
+            inventory_events(&outcome.events),
+            [&InventoryUpdate::Deduct { slot, quantity: 1 }]
+        );
+        assert!(!world.inventory.items().contains_key(&slot));
+    }
+}
+
+#[test]
+fn refused_and_automatic_meals_do_not_emit_manual_submission() {
+    use eq_network_game::food::Nourishment;
+    for slot in [22, 24, 31] {
+        let (mut belongings, mut world) = fed(6000, 6000);
+        let command = ClientCommand::Food(Stamp::now(5).on(FoodCommand::Consume {
+            slot: InventorySlot(slot),
+        }));
+        let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
+        outcome.result.unwrap();
+        assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
+        assert_eq!(
+            manual_meal_submissions(&outcome.events),
+            [] as [(u64, serde_json::Value); 0]
+        );
+        assert_eq!(
+            inventory_events(&outcome.events),
+            [] as [&InventoryUpdate; 0]
+        );
+    }
+    let (mut belongings, mut world) = fed(6000, 6000);
+    for food in [3000, 4500, 5000] {
+        let event = Message::Event(WorldEvent::Nourishment(Nourishment {
+            food,
+            water: 6000,
+            fatigue: None,
+        }));
+        let outcome = testing::run(|out| belongings.observe(&event, &mut world, out));
+        outcome.result.unwrap();
+        assert_eq!(
+            manual_meal_submissions(&outcome.events),
+            [] as [(u64, serde_json::Value); 0]
+        );
+    }
+}
+
+#[test]
+fn manual_meal_feedback_requires_current_inventory_and_a_supported_send() {
+    let command = ClientCommand::Food(Stamp::now(5).on(FoodCommand::Consume {
+        slot: InventorySlot(22),
+    }));
+    let (mut belongings, mut world) = fed(4000, 4000);
+    let before = world.inventory.items().clone();
+    let outcome = testing::run_on(&super::super::wire::Rof2, |out| {
+        belongings.handle(&command, &mut world, out)
+    });
+    assert!(
+        outcome.result.is_err(),
+        "unsupported consume must not become a submitted meal"
+    );
+    assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
+    assert_eq!(
+        manual_meal_submissions(&outcome.events),
+        [] as [(u64, serde_json::Value); 0]
+    );
+    assert_eq!(world.inventory.items(), &before);
+    testing::run(|out| {
+        belongings.observe(
+            &Message::Event(WorldEvent::Inventory(InventoryUpdate::Invalidated)),
+            &mut world,
+            out,
+        )
+    })
+    .result
+    .unwrap();
+    assert!(world.inventory.stale());
+    let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
+    outcome.result.unwrap();
+    assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
+    assert_eq!(
+        manual_meal_submissions(&outcome.events),
+        [] as [(u64, serde_json::Value); 0]
+    );
+    assert_eq!(world.inventory.items(), &before);
+}

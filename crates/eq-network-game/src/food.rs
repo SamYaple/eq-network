@@ -279,10 +279,17 @@ impl FoodCommand {
     }
 }
 
-/// A request to eat or drink the session refused, for one admission in an
+/// Feedback about a manual meal request, for one admission in an
 /// [`Admitted`](crate::stamp::Admitted) envelope.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub enum FoodAnswer {
+    /// A validated manual meal was sent; this is not server confirmation.
+    ManualSubmitted {
+        /// The kind of meal that was submitted.
+        meal: Meal,
+        /// The original item's display name, captured before local deduction.
+        name: String,
+    },
     /// An item was not eaten or drunk, and why.
     Refused {
         /// Why not.
