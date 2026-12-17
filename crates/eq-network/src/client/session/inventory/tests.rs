@@ -3460,3 +3460,37 @@ fn refused_and_automatic_meals_do_not_emit_manual_submission() {
         assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
     }
 }
+
+#[test]
+fn manual_meal_feedback_requires_current_inventory_and_a_supported_send() {
+    let command = ClientCommand::Food(Stamp::now(5).on(FoodCommand::Consume {
+        slot: InventorySlot(22),
+    }));
+    let (mut belongings, mut world) = fed(4000, 4000);
+    let before = world.inventory.items().clone();
+    let outcome = testing::run_on(&super::super::wire::Rof2, |out| {
+        belongings.handle(&command, &mut world, out)
+    });
+    assert!(
+        outcome.result.is_err(),
+        "unsupported consume must not become a submitted meal"
+    );
+    assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
+    assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+    assert_eq!(world.inventory.items(), &before);
+    testing::run(|out| {
+        belongings.observe(
+            &Message::Event(WorldEvent::Inventory(InventoryUpdate::Invalidated)),
+            &mut world,
+            out,
+        )
+    })
+    .result
+    .unwrap();
+    assert!(world.inventory.stale());
+    let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
+    outcome.result.unwrap();
+    assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
+    assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+    assert_eq!(world.inventory.items(), &before);
+}
