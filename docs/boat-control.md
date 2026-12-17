@@ -1,7 +1,8 @@
 # Titanium EQEmu boat acquire/release
 
-`Capability::BoatControl` offers acquire/release only on the EQEmu policy.
-P99 and EQMac remain unverified gaps. This does not enable vessel steering.
+`Capability::BoatControl` offers the existing Titanium acquire/release path on
+EQEmu and P99. P99 attended verification remains pending; EQMac keeps its
+existing exclusions. This does not enable vessel steering.
 
 The eight-byte `OP_ControlBoat` (`0x2c81`) contains a little-endian u32 entity
 word, a one-byte action (0 release, 1 acquire), and three unread bytes. The

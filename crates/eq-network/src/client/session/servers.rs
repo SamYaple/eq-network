@@ -254,6 +254,11 @@ pub(super) trait ServerType: Sync {
         false
     }
 
+    /// The existing native event-save paths, independent of attended validation.
+    fn event_saves(&self) -> bool {
+        false
+    }
+
     /// Whether the session sends a server filter change at once
     /// ([`crate::world::Capability::ServerFiltersAtOnce`]): where the
     /// generation's official client sends it again on every change
@@ -477,8 +482,8 @@ pub(super) trait ServerType: Sync {
         None
     }
 
-    /// What a merchant pays for an item sold to them, offered where the
-    /// server type's rule for it has been checked against the purse.
+    /// A merchant-price projection selected by this policy. Received purse
+    /// changes, not the estimate, establish actual proceeds.
     fn merchant_offers(&self, _setup: &Setup<'_>) -> Provided {
         None
     }
@@ -586,9 +591,8 @@ pub(super) trait ServerType: Sync {
         None
     }
 
-    /// Petitions, bug reports and feedback to the server's staff. A server
-    /// type lists them only after its own live check, since a person reads
-    /// each one (recording checklist 6.511).
+    /// Existing petitions, bug reports and feedback paths. Offering them is
+    /// separate from attended verification and does not send a staff report.
     fn reports(&self, _setup: &Setup<'_>) -> Provided {
         None
     }
@@ -917,7 +921,7 @@ mod shared {
     }
 
     pub(super) fn corpses() -> Box<dyn Feature> {
-        Box::<Corpses>::default()
+        Box::new(Corpses::titanium_eqemu())
     }
 
     pub(super) fn pets(orders: PetOrderSet) -> Box<dyn Feature> {
@@ -1047,6 +1051,68 @@ const P99_WORLD_PREFIXES: [&str; 2] = ["project 1999", "an interesting"];
 struct Project1999;
 
 impl ServerType for Project1999 {
+    // Existing Titanium implementations are offered on P99; attended checks
+    // establish deployed behavior separately from this allowance policy.
+    fn boats(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.boats(setup)
+    }
+
+    fn duel(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.duel(setup)
+    }
+
+    fn surnames(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.surnames(setup)
+    }
+
+    fn shielding(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.shielding(setup)
+    }
+
+    fn raids(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.raids(setup)
+    }
+
+    fn looking(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.looking(setup)
+    }
+
+    fn ticks(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.ticks(setup)
+    }
+
+    fn helm(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.helm(setup)
+    }
+
+    fn merchant_offers(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.merchant_offers(setup)
+    }
+
+    fn hide_answer(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.hide_answer(setup)
+    }
+
+    fn reports(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.reports(setup)
+    }
+
+    fn chat_channels(&self) -> bool {
+        EqEmu.chat_channels()
+    }
+
+    fn spell_landing_flag(&self) -> Option<u8> {
+        EqEmu.spell_landing_flag()
+    }
+
+    fn start_choice(&self) -> bool {
+        EqEmu.start_choice()
+    }
+
+    fn event_saves(&self) -> bool {
+        EqEmu.event_saves()
+    }
+
     fn dialogs(&self) -> Provided {
         offer(Box::<Dialogs>::default())
     }
@@ -1162,7 +1228,9 @@ impl ServerType for Project1999 {
         // Inferred local estimate (recording checklist 6.399) from the classic once-per-game-day reuse.
         // `/melody` is offered on P99 by Adam's word (11-23).
         offer(Box::new(
-            Casting::with_titanium_combat(true, std::time::Duration::from_mins(72)).with_melody(),
+            Casting::with_titanium_combat(true, std::time::Duration::from_mins(72))
+                .with_cast_stop()
+                .with_melody(),
         ))
     }
 
@@ -1189,6 +1257,7 @@ impl ServerType for Project1999 {
                 ground_drop: true,
                 splitting: true,
                 banker_change: true,
+                destroying_coins: true,
                 ..Allowances::STANDARD
             },
             setup,
@@ -1316,8 +1385,8 @@ impl ServerType for Project1999 {
         offer(Box::new(Listing::project1999()))
     }
 
-    fn corpses(&self, _setup: &Setup<'_>) -> Provided {
-        offer(shared::corpses())
+    fn corpses(&self, setup: &Setup<'_>) -> Provided {
+        EqEmu.corpses(setup)
     }
 
     fn pets(&self, _setup: &Setup<'_>) -> Provided {
@@ -1342,6 +1411,10 @@ impl ServerType for Project1999 {
 struct EqEmu;
 
 impl ServerType for EqEmu {
+    fn event_saves(&self) -> bool {
+        true
+    }
+
     /// Read-only search is staged on endpoint-constrained local sessions until
     /// its attended row passes (6.550a). Public sessions remain unlisted.
     fn bazaar(&self, setup: &Setup<'_>) -> Provided {
@@ -1356,9 +1429,8 @@ impl ServerType for EqEmu {
         offer(Box::<super::purchases::Purchases>::default())
     }
 
-    /// `EQEmu`'s world offers its chat server (`ucs`) when one runs. Project
-    /// 1999 keeps the default, no link: withheld until Adam has attended a
-    /// session there (his choice, 11-23), and it is not known to offer one.
+    /// Opens a chat link only when the world actually offers one. P99 shares
+    /// this allowance; neither policy invents an endpoint or a connected link.
     fn chat_channels(&self) -> bool {
         true
     }
@@ -1429,7 +1501,7 @@ impl ServerType for EqEmu {
 
     fn casting(&self, _setup: &Setup<'_>) -> Provided {
         // EQEmu common/features.h: LayOnHandsReuseTime and HarmTouchReuseTime.
-        // `/stopcast` is offered here only (held off P99 until checked there).
+        // Both Titanium server policies offer the existing cast-stop path.
         offer(Box::new(
             Casting::with_titanium_combat(true, std::time::Duration::from_secs(4300))
                 .with_cast_stop()
@@ -1544,7 +1616,7 @@ impl ServerType for EqEmu {
     }
 
     fn corpses(&self, _setup: &Setup<'_>) -> Provided {
-        offer(Box::new(Corpses::titanium_eqemu()))
+        offer(shared::corpses())
     }
 
     fn pets(&self, _setup: &Setup<'_>) -> Provided {
@@ -1572,8 +1644,8 @@ impl ServerType for EqEmu {
         offer(shared::translocate(super::confirmations::TITANIUM_TIMEOUT))
     }
 
-    /// The Titanium program's duel (R49-6 a, e, h), from the read; not
-    /// yet checked live (checklist 6.492). P99 waits for an attended row.
+    /// The existing Titanium duel; offered on P99 as well, with its attended
+    /// verification pending.
     fn duel(&self, _setup: &Setup<'_>) -> Provided {
         offer(Box::<super::duel::ProgramDuel>::default())
     }
@@ -1618,8 +1690,8 @@ impl ServerType for EqEmu {
     }
 
     /// Titanium's `OP_LFGCommand` as `Client::Handle_OP_LFGCommand` reads
-    /// it, from source; not yet checked live (checklist 6.515). P99, TAKP
-    /// and Quarm wait for their own checks.
+    /// it. P99 also offers it with attended verification pending; the Mac
+    /// policies retain their existing behavior.
     fn looking(&self, _setup: &Setup<'_>) -> Provided {
         offer(shared::looking())
     }
@@ -1652,16 +1724,15 @@ impl ServerType for EqEmu {
     }
 
     /// Asked and answered as `Client::Handle_OP_Surname` reads it, from
-    /// source; not yet checked live (checklist 6.507). P99 waits for an
-    /// attended check, and TAKP and Quarm for theirs: their encoder and
-    /// answer are built and listed by no server type.
+    /// source. P99 also offers it; attended verification remains pending
+    /// separately from provider availability.
     fn surnames(&self, _setup: &Setup<'_>) -> Provided {
         offer(Box::<Surnames>::default())
     }
 
     /// Sent as `Client::Handle_OP_Shielding` reads it, from source; not
-    /// yet checked live (checklist 6.517). P99 waits for an attended check.
-    /// TAKP and Quarm send their own 2-byte shield (6.603 G2).
+    /// yet checked live (checklist 6.517). P99 also offers the same Titanium
+    /// path; TAKP and Quarm retain their own 2-byte shield (6.603 G2).
     fn shielding(&self, _setup: &Setup<'_>) -> Provided {
         offer(Box::<Shielding>::default())
     }

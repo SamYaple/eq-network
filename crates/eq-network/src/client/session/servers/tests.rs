@@ -398,7 +398,7 @@ fn the_titanium_servers_offer_the_bard_stop_request() {
 }
 
 #[test]
-fn each_server_says_which_spell_action_is_a_landing_once_checked() {
+fn each_server_projects_its_selected_spell_landing_flag() {
     assert_eq!(
         server_type(ServerProtocol::EqEmu).spell_landing_flag(),
         Some(4)
@@ -408,10 +408,10 @@ fn each_server_says_which_spell_action_is_a_landing_once_checked() {
     for protocol in [ServerProtocol::Quarm, ServerProtocol::Takp] {
         assert_eq!(server_type(protocol).spell_landing_flag(), Some(0));
     }
-    // P99 waits for its own evidence.
+    // Provider allowance is separate from attended deployed-server verification.
     assert_eq!(
         server_type(ServerProtocol::Project1999).spell_landing_flag(),
-        None
+        Some(4)
     );
 }
 
@@ -582,7 +582,7 @@ fn p99_protects_and_halves_saved_headings_while_eqemu_takes_falls() {
     assert!(p99.protect(&[0; 464]).unwrap().is_some());
     assert!(p99.protect(&[0; 10]).is_err());
     assert!((p99.profile_turn() - 256.0).abs() < f32::EPSILON);
-    assert!(!p99.start_choice());
+    assert!(p99.start_choice());
     // Falls and jumps follow the Titanium program; recorded P99 jump
     // notices use the same opcode and empty body.
     assert!(offers(p99).contains(&Capability::Falling));
@@ -758,18 +758,12 @@ fn public_previews_keep_equipment_and_sparse_slots_without_relaxing_validation()
 
 #[test]
 fn p99_and_eqemu_provide_every_feature_one_each() {
-    // The map, deleting spells, merchants' offers, raids and the
-    // server's tick are offered on EQEmu alone. P99 takes falls' damage by
-    // the Titanium program (6.332); only EQEmu waits for the answer to the end of
-    // hiding; only EQEmu answers sacrifices, read from its source and not
-    // yet checked live; only EQEmu takes the show-helm option; and only
-    // EQEmu lists petitions and bug reports (6.511) and titles (6.516),
-    // and keeps a task journal (6.546). Both tell the profile's bandolier
-    // sets and belt (6.559).
+    // Both Titanium policies offer the named ordinary features. P99 retains
+    // known era/refusal exclusions and the deliberate map choice.
     // Both Titanium policies retain the verified own-player stun timer,
     // and both read the AA facts the air counter needs (6.491).
     for (protocol, count) in [
-        (ServerProtocol::Project1999, 40),
+        (ServerProtocol::Project1999, 51),
         (ServerProtocol::EqEmu, 55),
     ] {
         let server = server_type(protocol);
@@ -780,15 +774,6 @@ fn p99_and_eqemu_provide_every_feature_one_each() {
         Capability::Sacrifice,
         Capability::Map,
         Capability::DeletingSpells,
-        Capability::MerchantOffers,
-        Capability::Raiding,
-        Capability::ServerTicks,
-        Capability::ShowingHelm,
-        Capability::BoatControl,
-        Capability::Petitioning,
-        Capability::ReportingBugs,
-        Capability::SendingFeedback,
-        Capability::LookingForGroup,
     ] {
         assert!(!offers(server_type(ServerProtocol::Project1999)).contains(&capability));
         assert!(offers(server_type(ServerProtocol::EqEmu)).contains(&capability));
@@ -953,12 +938,13 @@ fn no_server_offers_the_bandoliers_sets_or_belt_before_their_live_rows() {
 }
 
 #[test]
-fn eqemu_and_the_mac_servers_list_the_surname_request() {
+fn titanium_and_the_mac_servers_list_the_surname_request() {
     // A surname stays for good, or days: EQEmu after its own live check
     // (6.507), and TAKP and Quarm from their own handlers (6.604 E5,
-    // source-derived). P99 needs an attended run.
+    // source-derived). P99 offers the same Titanium path, pending attended verification.
     for protocol in [
         ServerProtocol::EqEmu,
+        ServerProtocol::Project1999,
         ServerProtocol::Quarm,
         ServerProtocol::Takp,
     ] {
@@ -967,21 +953,17 @@ fn eqemu_and_the_mac_servers_list_the_surname_request() {
             "{protocol:?}"
         );
     }
-    for protocol in [ServerProtocol::Project1999, ServerProtocol::EqEmuRof2] {
-        assert!(
-            !offers(server_type(protocol)).contains(&Capability::Surnaming),
-            "{protocol:?}"
-        );
-    }
+    assert!(!offers(server_type(ServerProtocol::EqEmuRof2)).contains(&Capability::Surnaming));
 }
 
 #[test]
-fn eqemu_takp_and_quarm_list_shielding_from_their_own_source() {
+fn titanium_takp_and_quarm_list_shielding() {
     // `EQEmu` from its source (6.517), TAKP and Quarm from theirs
-    // (6.603 G2): P99 waits for an attended run, and RoF2 for its own
+    // (6.603 G2): P99 also offers it; RoF2 retains its own
     // wire.
     for protocol in [
         ServerProtocol::EqEmu,
+        ServerProtocol::Project1999,
         ServerProtocol::Quarm,
         ServerProtocol::Takp,
     ] {
@@ -990,24 +972,17 @@ fn eqemu_takp_and_quarm_list_shielding_from_their_own_source() {
             "{protocol:?}"
         );
     }
-    for protocol in [ServerProtocol::Project1999, ServerProtocol::EqEmuRof2] {
-        assert!(
-            !offers(server_type(protocol)).contains(&Capability::Shielding),
-            "{protocol:?}"
-        );
-    }
+    assert!(!offers(server_type(ServerProtocol::EqEmuRof2)).contains(&Capability::Shielding));
 }
 
 #[test]
-fn only_eqemu_lists_destroying_coins() {
-    // `EQEmu`'s `Client::OPMoveCoin` takes slot -1 as destroyed, read
-    // from its source (6.512). P99's server source isn't open, so it
-    // waits for an attended check; TAKP's encoder is built but its server
-    // type waits for its own live check, Quarm's source wasn't read, and
-    // RoF2's send is inferred (6.489).
-    assert!(offers(server_type(ServerProtocol::EqEmu)).contains(&Capability::DestroyingCoins));
+fn titanium_policies_offer_existing_coin_destruction() {
+    // Existing Titanium cursor/ledger guards apply to both policies; the
+    // other generations retain their own offerings.
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        assert!(offers(server_type(protocol)).contains(&Capability::DestroyingCoins));
+    }
     for protocol in [
-        ServerProtocol::Project1999,
         ServerProtocol::Quarm,
         ServerProtocol::Takp,
         ServerProtocol::EqEmuRof2,
@@ -1020,24 +995,14 @@ fn only_eqemu_lists_destroying_coins() {
 }
 
 #[test]
-fn only_eqemu_answers_the_end_of_hiding() {
-    // EQEmu keeps the player hidden until the client answers; P99's
-    // answer waits for a live check there, and TAKP and Quarm end the
-    // hiding themselves.
+fn titanium_policies_answer_the_end_of_hiding() {
     let setup = Setup::new("Tester", AutoEat::default());
-    for protocol in [
-        ServerProtocol::Project1999,
-        ServerProtocol::Quarm,
-        ServerProtocol::Takp,
-    ] {
-        assert!(
-            server_type(protocol).hide_answer(&setup).is_none(),
-            "{protocol:?}"
-        );
+    for protocol in [ServerProtocol::Quarm, ServerProtocol::Takp] {
+        assert!(server_type(protocol).hide_answer(&setup).is_none());
     }
-    assert!(server_type(ServerProtocol::EqEmu)
-        .hide_answer(&setup)
-        .is_some());
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        assert!(server_type(protocol).hide_answer(&setup).is_some());
+    }
 }
 
 #[test]
@@ -1136,4 +1101,238 @@ fn only_spawn_packets_are_decrypted_with_the_session_key() {
         p99::session_xor(&mut spawns, b"0123456789").unwrap();
         assert_eq!(spawns, plain);
     }
+}
+
+#[test]
+fn p99_offers_existing_titanium_features_without_an_attended_gate() {
+    for local_only in [false, true] {
+        let mut setup = Setup::new("Tester", AutoEat::default());
+        setup.local_only = local_only;
+        let p99 = server_type(ServerProtocol::Project1999);
+        let eqemu = server_type(ServerProtocol::EqEmu);
+        for (name, offered, reference) in [
+            ("boats", p99.boats(&setup), eqemu.boats(&setup)),
+            ("duel", p99.duel(&setup), eqemu.duel(&setup)),
+            ("surnames", p99.surnames(&setup), eqemu.surnames(&setup)),
+            ("shielding", p99.shielding(&setup), eqemu.shielding(&setup)),
+            ("raids", p99.raids(&setup), eqemu.raids(&setup)),
+            ("looking", p99.looking(&setup), eqemu.looking(&setup)),
+            ("ticks", p99.ticks(&setup), eqemu.ticks(&setup)),
+            ("helm", p99.helm(&setup), eqemu.helm(&setup)),
+            (
+                "merchant_offers",
+                p99.merchant_offers(&setup),
+                eqemu.merchant_offers(&setup),
+            ),
+            (
+                "hide_answer",
+                p99.hide_answer(&setup),
+                eqemu.hide_answer(&setup),
+            ),
+            ("reports", p99.reports(&setup), eqemu.reports(&setup)),
+        ] {
+            let offered = offered.unwrap_or_else(|| panic!("P99 {name} local={local_only}"));
+            let reference = reference.expect("existing Titanium implementation");
+            assert!(!offered.choice, "P99 {name} is offered directly");
+            assert_eq!(
+                offered.feature.capabilities(),
+                reference.feature.capabilities(),
+                "{name}"
+            );
+        }
+        assert!(p99.character_preview());
+        assert!(p99.chat_channels());
+        assert!(p99.start_choice());
+        assert_eq!(p99.spell_landing_flag(), eqemu.spell_landing_flag());
+        assert_eq!(p99.spell_landing_flag(), Some(4));
+        assert!(p99
+            .casting(&setup)
+            .unwrap()
+            .feature
+            .capabilities()
+            .contains(&Capability::StoppingCasts));
+        // Enabling the provider cannot invent a chat-server offer or up link.
+        assert!(p99.channels(&setup).is_none());
+    }
+}
+
+#[test]
+fn p99_known_era_absences_and_refused_spell_deletion_stay_unoffered() {
+    let p99 = server_type(ServerProtocol::Project1999);
+    for local_only in [false, true] {
+        let mut setup = Setup::new("Tester", AutoEat::default());
+        setup.local_only = local_only;
+        assert!(p99.bazaar(&setup).is_none());
+        assert!(p99.trader_browsing(&setup).is_none());
+        assert!(p99.journal(&setup).is_none());
+        assert!(p99.titles(&setup).is_none());
+        assert!(p99.purchases().is_none());
+        assert!(p99.sacrifice(&setup).is_none());
+        let offered: Vec<_> = p99
+            .features(&setup)
+            .into_iter()
+            .flat_map(|provided| provided.feature.capabilities())
+            .collect();
+        for absent in [
+            Capability::DeletingSpells,
+            Capability::Bandoliers,
+            Capability::BandolierSwap,
+            Capability::PotionBelt,
+            Capability::UsingPotionBelt,
+        ] {
+            assert!(!offered.contains(&absent), "{absent:?} local={local_only}");
+        }
+        // Profile observation remains reader-only rather than becoming an action grant.
+        assert!(p99
+            .bandolier(&setup)
+            .unwrap()
+            .feature
+            .capabilities()
+            .is_empty());
+        assert!(listed(p99, true).contains(&Capability::Map));
+        assert!(!offers(p99).contains(&Capability::Map));
+    }
+}
+
+#[test]
+fn p99_feature_offers_remain_in_the_single_server_policy_owner() {
+    let source = include_str!("../servers.rs");
+    let policy = source
+        .split("impl ServerType for Project1999 {")
+        .nth(1)
+        .unwrap()
+        .split("impl ServerType for EqEmu {")
+        .next()
+        .unwrap();
+    for stale_gate in ["until checked", "until an attended", "setup.local_only"] {
+        assert!(
+            !policy.contains(stale_gate),
+            "P99 allowance gate: {stale_gate}"
+        );
+    }
+    assert!(policy.contains("leave_to_player(shared::map())"));
+    assert!(policy.contains("deleting: false"));
+    let socials = include_str!("../socials.rs");
+    assert!(
+        !socials.contains("!self.project1999 && !self.eqmac"),
+        "manual Titanium requests cannot have hidden P99-only exclusions"
+    );
+}
+
+#[test]
+fn p99_offers_existing_titanium_manual_subfeatures_in_both_endpoint_modes() {
+    for local_only in [false, true] {
+        let mut setup = Setup::new("Tester", AutoEat::default());
+        setup.local_only = local_only;
+        for protocol in [ServerProtocol::Project1999, ServerProtocol::EqEmu] {
+            let capabilities: Vec<_> = server_type(protocol)
+                .features(&setup)
+                .into_iter()
+                .flat_map(|provided| provided.feature.capabilities())
+                .collect();
+            for feature in [
+                Capability::CorpseAutoConsent,
+                Capability::WeaponStances,
+                Capability::ServerReports,
+                Capability::DestroyingCoins,
+            ] {
+                assert!(
+                    capabilities.contains(&feature),
+                    "{protocol:?} {feature:?} local={local_only}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn titanium_auto_consent_requires_an_explicit_current_admission_command() {
+    use super::super::{
+        feature::{testing, World},
+        ClientCommand,
+    };
+    use eq_network_game::corpses::{ConsentAudience, CorpseCommand};
+    for protocol in [ServerProtocol::Project1999, ServerProtocol::EqEmu] {
+        let server = server_type(protocol);
+        let mut feature = server
+            .corpses(&Setup::new("Tester", AutoEat::default()))
+            .unwrap()
+            .feature;
+        let mut world = World::new(5);
+        world.player.admit(testing::player(7));
+        *world.own_spawn = Some(7);
+        let admitted = testing::run_on(server.wire(), |out| feature.admitted(&mut world, out));
+        admitted.result.unwrap();
+        assert!(
+            admitted.sent.is_empty(),
+            "offering consent does not enable it"
+        );
+        let choice = |session_id| {
+            ClientCommand::Corpse(Stamp::now(session_id).on(CorpseCommand::SetAutoConsent {
+                audience: ConsentAudience::Group,
+                enabled: false,
+            }))
+        };
+        let stale = testing::run_on(server.wire(), |out| {
+            feature.handle(&choice(4), &mut world, out)
+        });
+        stale.result.unwrap();
+        assert!(stale.sent.is_empty());
+        let sent = testing::run_on(server.wire(), |out| {
+            feature.handle(&choice(5), &mut world, out)
+        });
+        sent.result.unwrap();
+        assert_eq!(
+            sent.sent,
+            [server
+                .wire()
+                .encode(
+                    &Request::CorpseAutoConsent {
+                        audience: ConsentAudience::Group,
+                        enabled: false
+                    },
+                    SENDER
+                )
+                .unwrap()]
+        );
+        let repeated = testing::run_on(server.wire(), |out| {
+            feature.handle(&choice(5), &mut world, out)
+        });
+        repeated.result.unwrap();
+        assert!(repeated.sent.is_empty());
+        let manual = ClientCommand::Corpse(Stamp::now(5).on(CorpseCommand::Consent {
+            name: "Friend".into(),
+            given: true,
+        }));
+        let consent = testing::run_on(server.wire(), |out| {
+            feature.handle(&manual, &mut world, out)
+        });
+        consent.result.unwrap();
+        assert_eq!(
+            consent.sent.len(),
+            1,
+            "explicit named consent remains independent"
+        );
+    }
+}
+
+#[test]
+fn event_save_allowance_has_one_server_policy_owner() {
+    assert!(!Empty.event_saves());
+    for (protocol, expected) in [
+        (ServerProtocol::Project1999, true),
+        (ServerProtocol::EqEmu, true),
+        (ServerProtocol::Quarm, false),
+        (ServerProtocol::Takp, false),
+        (ServerProtocol::EqEmuRof2, false),
+    ] {
+        assert_eq!(
+            server_type(protocol).event_saves(),
+            expected,
+            "{protocol:?}"
+        );
+    }
+    let source = include_str!("../feature.rs");
+    assert!(source.contains("taken: super::servers::server_type(config.protocol).event_saves()"));
+    assert!(!source.contains("P99's is built, but off until"));
 }

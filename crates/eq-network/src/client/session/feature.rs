@@ -526,17 +526,9 @@ impl World {
                 ServerProtocol::Quarm | ServerProtocol::Takp | ServerProtocol::EqEmuRof2 => None,
             },
             saves: Owned::new(super::saves::Gates {
-                // Stock EQEmu saves on any `OP_Save` (`Handle_OP_Save`).
-                // P99's is built, but off until an official-client capture
-                // there shows one of these events' saves (6.615 V2). The
-                // Mac and RoF2 programs' event saves are unread.
-                taken: match config.protocol {
-                    ServerProtocol::EqEmu => true,
-                    ServerProtocol::Project1999
-                    | ServerProtocol::Quarm
-                    | ServerProtocol::Takp
-                    | ServerProtocol::EqEmuRof2 => false,
-                },
+                // The single server-policy owner selects the existing event
+                // paths; save prerequisites and received outcomes are separate.
+                taken: super::servers::server_type(config.protocol).event_saves(),
                 merchant_open: false,
             }),
             ..Self::new(session_id)

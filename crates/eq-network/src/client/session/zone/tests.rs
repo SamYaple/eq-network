@@ -3381,7 +3381,7 @@ fn only_the_offering_server_turns_a_wire_record_into_answerable_consent() {
 }
 
 #[test]
-fn yelling_is_offered_on_titanium_and_stopping_casts_on_eqemu_only() {
+fn yelling_and_stopping_casts_are_offered_on_both_titanium_policies() {
     use crate::{client::ServerProtocol, world::Capability};
     let offered = |protocol| {
         Features::new(
@@ -3398,8 +3398,7 @@ fn yelling_is_offered_on_titanium_and_stopping_casts_on_eqemu_only() {
     assert!(eqemu.contains(&Capability::Yelling));
     assert!(p99.contains(&Capability::Yelling));
     assert!(eqemu.contains(&Capability::StoppingCasts));
-    // Held off P99 until checked there.
-    assert!(!p99.contains(&Capability::StoppingCasts));
+    assert!(p99.contains(&Capability::StoppingCasts));
     // Both Mac servers take an empty yell (6.604 E2).
     for protocol in [ServerProtocol::Quarm, ServerProtocol::Takp] {
         let mac = offered(protocol);
@@ -3493,16 +3492,17 @@ fn a_titanium_zone_reports_everything_its_features_offer() {
     assert!(eqemu.contains(&Capability::DeletingSpells));
     assert!(!p99.contains(&Capability::DeletingSpells));
     assert!(eqemu.contains(&Capability::MerchantOffers));
-    assert!(!p99.contains(&Capability::MerchantOffers));
+    assert!(p99.contains(&Capability::MerchantOffers));
     for capability in [
         Capability::Raiding,
-        Capability::Sacrifice,
         Capability::ServerTicks,
         Capability::ShowingHelm,
     ] {
         assert!(eqemu.contains(&capability));
-        assert!(!p99.contains(&capability));
+        assert!(p99.contains(&capability));
     }
+    assert!(eqemu.contains(&Capability::Sacrifice));
+    assert!(!p99.contains(&Capability::Sacrifice));
     assert!(eqemu.contains(&Capability::StoppingSongs));
     assert!(p99.contains(&Capability::StoppingSongs));
     for capability in [

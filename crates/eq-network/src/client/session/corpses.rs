@@ -46,7 +46,7 @@ struct EqMacCorpses {
 const EQMAC_SUMMON_FLOOR: Duration = Duration::from_millis(250);
 
 impl Corpses {
-    /// Stock `EQEmu` implements and persists the Titanium auto-consent flags.
+    /// Existing Titanium auto-consent requests; enabled only by an explicit command.
     pub(super) const fn titanium_eqemu() -> Self {
         Self {
             eqmac: None,

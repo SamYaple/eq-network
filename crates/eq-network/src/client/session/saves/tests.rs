@@ -51,8 +51,14 @@ fn sends(world: &World, reason: u8) -> Vec<EncodedCommand> {
 }
 
 #[test]
-fn stock_eqemu_takes_each_event_save_from_where_the_player_is_now() {
-    let mut world = standing(ServerProtocol::EqEmu);
+fn titanium_policies_take_each_existing_event_save_from_the_current_place() {
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        event_saves_from_current_place(protocol);
+    }
+}
+
+fn event_saves_from_current_place(protocol: ServerProtocol) {
+    let mut world = standing(protocol);
     let profile = world.body.position().unwrap();
     // V1: the place is the spawn's at the save, not the profile's.
     let moved = Position {
@@ -84,8 +90,6 @@ fn stock_eqemu_takes_each_event_save_from_where_the_player_is_now() {
 #[test]
 fn other_servers_take_no_event_saves_and_say_nothing() {
     for protocol in [
-        // V2: built, held off until an official capture shows 0x736b.
-        ServerProtocol::Project1999,
         ServerProtocol::Quarm,
         ServerProtocol::Takp,
         ServerProtocol::EqEmuRof2,
@@ -286,7 +290,13 @@ fn only_a_bind_that_took_hold_on_the_player_counts() {
     // A catalog that doesn't know, the default, sends nothing.
     let mut world = binding(ServerProtocol::EqEmu);
     *world.sight = super::super::sight::Sight::default();
-    assert_eq!(lands(&world, &landing(35, 7, 7)), (vec![], vec![]));
+    assert_eq!(
+        lands(&world, &landing(35, 7, 7)),
+        (
+            vec![saved(&world, zoning::save_reason::BIND_LANDED)],
+            vec![]
+        )
+    );
 }
 
 #[test]

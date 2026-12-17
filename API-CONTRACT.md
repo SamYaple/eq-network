@@ -289,7 +289,7 @@ for the current character and survives zone transfers. The exchange worker
 uses the received group roster for party-only requests. Outgoing offers and
 NPC hand-ins retain their established custody rules.
 
-On Titanium EQEmu, `CorpseAutoConsent` allows three scoped
+On both Titanium policies, `CorpseAutoConsent` allows three scoped
 `CorpseCommand::SetAutoConsent` requests. `WorldEvent::CorpseAutoConsent` is reported by
 the profile. `corpses::CorpseAnswer::AutoConsentSent` reports a sent request scoped
 to its zone visit. Hosts must treat the two observations separately.
@@ -494,8 +494,9 @@ Stock `EQEmu` lists petitions and bug reports, and so do Quarm and TAKP from
 their own handlers (6.604 E6, source-derived, not yet checked live). Stock
 `EQEmu` also lists feedback: it has no handler and drops it, but Titanium's
 program sends it all the same (read R49-23). The Mac servers list no
-feedback, and P99 lists none of the three, until their own live checks
-(recording checklist 6.511). On Titanium, feedback carries the sender's
+feedback. P99 offers the same existing Titanium report paths, including the
+petition queue commands; attended verification remains pending. On Titanium,
+feedback carries the sender's
 name, the place and rounded heading the host gives, and the text, in the
 program's 1148 bytes.
 
@@ -1274,7 +1275,7 @@ With no scribe or memorization outstanding, or a scribe already confirmed,
 the line changes nothing. The `EqMac` wire's refusal is unread and falls to
 the timeout.
 
-Titanium EQEmu offers `Capability::StoppingSongs` and handles an explicit
+Both Titanium policies offer `Capability::StoppingSongs` and handle an explicit
 `CastCommand::StopSong` for the current Bard.
 The wire request is empty `OP_ManaChange` (`0x4839`), as implemented by the
 [server handler](https://github.com/EQEmu/EQEmu/blob/master/zone/client_packet.cpp)
@@ -1288,8 +1289,8 @@ the same event without a spell. This event reports local state only. It
 leaves buffs and cooldowns to the existing server updates, and a retry
 requires a fresh user command. An active item cast or a cast of unknown
 source blocks song stop. A duplicate while the worker awaits the cast update
-produces a diagnostic without another send. The P99 policy keeps song stop
-gated.
+produces a diagnostic without another send. P99 also offers the existing
+Titanium `Capability::StoppingCasts` path; attended verification remains pending.
 
 An own start for a different spell during the stop wait supersedes the
 stopped hold. The worker emits `spells::CastAnswer::Superseded` with the
@@ -1352,9 +1353,9 @@ the wire, after their own: `ListingCommand::ToggleRoleplay` and
 and the server's end of an open loot (`LootUpdate::Closed`). Each sends
 `OP_Save` (0x736b, 192 bytes): the zone save's body with the event's reason
 at +4 (`zoning::save_reason`: 0x0a, 0x0b, 0x14, 0x15), carrying the own
-spawn's place at that moment, the heading cut to a whole number. Only stock
-`EQEmu` sends it. P99 is built and held off until an official-client capture
-there shows it; Quarm, TAKP and RoF2 send none, and `Request::EventSave` is
+spawn's place at that moment, the heading cut to a whole number. Both Titanium
+policies offer these existing event paths; P99 attended verification is pending.
+Quarm, TAKP and RoF2 send none, and `Request::EventSave` is
 refused on `EQMac`. It is withheld, with a diagnostic and nothing sent, when
 the player has no own spawn or place yet, is dead, or has a merchant's window
 or a trade open. A refused or paced toggle, and a loot close with no loot
@@ -2763,8 +2764,8 @@ changes are at least 500 ms apart; a refusal is
 
 ## Duel challenges
 
-Where the server type answers duels (`Capability::Dueling`: stock `EQEmu`,
-and TAKP and Quarm as below), the session keeps a duel as the Titanium program does (read
+Where the server type answers duels (`Capability::Dueling`: Titanium EQEmu
+and P99, and TAKP and Quarm as below), the session keeps a duel as the Titanium program does (read
 R49-6): the challenge the player sent, the one waiting for them, and
 whether a duel is on. It tells the host what happened in
 `WorldEvent::DuelNews` with a `socials::DuelNews`, one for each line the
@@ -2863,7 +2864,7 @@ sends, and a no stays local.
 ## Weapon stances
 
 Where the server type takes them (`Capability::WeaponStances`: stock
-`EQEmu`; not yet offered on P99, whose first use is attended, nor on the
+`EQEmu` and P99, with attended P99 verification pending; not on the
 Mac servers, whose program forms are unread), `SocialCommand::ToggleStance`
 is `/sheathe` (`Stance::Sheathed`, state bit 2) or `/aggressive`
 (`Stance::Aggressive`, bit 8). The session flips that bit in the player's
