@@ -2261,3 +2261,5 @@ fn a_rof2_session_with_a_player_at_the_controls_refuses_rather_than_sends() {
         .iter()
         .any(|event| matches!(event, WorldEvent::Entered { .. })));
 }
+
+mod receive_clock_tests;

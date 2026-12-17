@@ -156,6 +156,13 @@ impl Session {
         Ok(bytes)
     }
 
+    /// Exact monotonic time of this owner's last accepted receive processing.
+    /// Initially the existing construction baseline; not proof of an incoming datagram.
+    #[must_use]
+    pub const fn last_received_at(&self) -> Option<Instant> {
+        Some(self.last_receive)
+    }
+
     /// Return whole seconds since the last valid server datagram.
     pub fn last_received_seconds(&self) -> u64 {
         self.last_receive.elapsed().as_secs()
@@ -1216,3 +1223,6 @@ mod waiting_tests;
 
 #[cfg(test)]
 mod ping_tests;
+
+#[cfg(test)]
+mod receive_clock_tests;

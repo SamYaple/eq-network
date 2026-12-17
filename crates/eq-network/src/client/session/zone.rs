@@ -410,6 +410,7 @@ pub(super) fn run(
     checksums: Vec<u8>,
     log: &mut Events<'_>,
 ) -> Result<ZoneExit> {
+    log.freshness.retire();
     let config = &context.config;
     let server = servers::server_type(config.protocol);
     let mut session = server.wire().connect_zone(
@@ -427,9 +428,49 @@ pub(super) fn run(
     )
 }
 
+/// Retire independently of the fallible event handler on every ordinary owner exit.
+fn run_connected(
+    context: &CharacterSession<'_>,
+    server: &dyn servers::ServerType,
+    session: &mut impl Transport,
+    shield: &mut Option<Box<dyn Shield>>,
+    checksums: Vec<u8>,
+    log: &mut Events<'_>,
+    list_now: impl Fn() -> Instant,
+) -> Result<ZoneExit> {
+    log.freshness.retire();
+    let result = run_connected_owner(context, server, session, shield, checksums, log, list_now);
+    log.freshness.retire();
+    result
+}
+
+fn observe_receive_clock(
+    log: &mut Events<'_>,
+    session: &impl Transport,
+    world: &World,
+    live: bool,
+) {
+    if !log.freshness.registered() {
+        return;
+    }
+    let active = (live
+        && world.ready()
+        && !world.ending()
+        && world.lifecycle.pending().is_none()
+        && !world.lifecycle.departing()
+        && session.termination().is_none())
+    .then(|| {
+        session
+            .last_received_at()
+            .map(|received_at| (world.session_id(), received_at))
+    })
+    .flatten();
+    log.freshness.observe(active);
+}
+
 // The linear handshake keeps packet ordering and state transitions together.
 #[allow(clippy::too_many_lines)]
-fn run_connected(
+fn run_connected_owner(
     context: &CharacterSession<'_>,
     server: &dyn servers::ServerType,
     session: &mut impl Transport,
@@ -491,6 +532,7 @@ fn run_connected(
     let _woken = config.wake.as_ref().map(|wake| wake.attach(waker));
     loop {
         if stop.is_cancelled() || duration.is_some_and(|limit| connected.elapsed() >= limit) {
+            log.freshness.retire();
             session.close()?;
             // The outer run reports Stopped after the session has closed.
             return Ok(ZoneExit::Stopped);
@@ -545,6 +587,7 @@ fn run_connected(
             } else {
                 features.tick(out.now, &mut world, &mut out)?;
                 if let Some(exit) = settle(&mut features, &mut world, &mut out, follows_zones)? {
+                    log.freshness.retire();
                     session.close()?;
                     return Ok(exit);
                 }
@@ -604,11 +647,29 @@ fn run_connected(
             follows_zones,
         )?;
         if let Some(exit) = exit {
+            log.freshness.retire();
             session.close()?;
             return Ok(exit);
         }
         // A packet, the host's wake or the turn's end, whichever is first.
-        let received = match session.receive_until(Instant::now() + pacing::TURN) {
+        observe_receive_clock(
+            log,
+            session,
+            &world,
+            !recording_only && !stop.is_cancelled(),
+        );
+        let received = session.receive_until(Instant::now() + pacing::TURN);
+        if received.is_err() {
+            log.freshness.retire();
+        } else {
+            observe_receive_clock(
+                log,
+                session,
+                &world,
+                !recording_only && !stop.is_cancelled(),
+            );
+        }
+        let received = match received {
             Ok(received) => received,
             Err(error) => {
                 // A feature may expect the zone to close the connection.
@@ -695,6 +756,7 @@ fn run_connected(
                     log.diagnostic(format!("Player presentation unavailable: {error}"))?;
                     if context.commands.is_some() {
                         // Keep the admission error even if closing the wire fails.
+                        log.freshness.retire();
                         let _ = session.close();
                         return Err(PlayerAdmissionError.into());
                     }
@@ -722,6 +784,7 @@ fn run_connected(
                 settle(&mut features, &mut world, &mut out, follows_zones)?
             };
             if let Some(exit) = exit {
+                log.freshness.retire();
                 session.close()?;
                 return Ok(exit);
             }
@@ -799,9 +862,16 @@ fn run_connected(
             },
             follows_zones,
         )? {
+            log.freshness.retire();
             session.close()?;
             return Ok(exit);
         }
+        observe_receive_clock(
+            log,
+            session,
+            &world,
+            !recording_only && !stop.is_cancelled(),
+        );
         let zone = log.zone.clone();
         match server
             .wire()

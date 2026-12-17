@@ -803,6 +803,9 @@ pub enum ConnectionStage {
     Recording,
 }
 
+mod transport_freshness;
+pub use transport_freshness::{ReceiveClock, TransportFreshness};
+
 /// Owned output produced by the native session engine.
 ///
 /// Exhaustive on purpose, as [`crate::world::WorldEvent`] is: a host should
@@ -870,6 +873,7 @@ pub struct Client {
     config: ClientConfig,
     identity: ClientIdentity,
     assets: Box<dyn AssetSource>,
+    transport_freshness: Option<transport_freshness::Observer>,
 }
 
 impl Client {
@@ -923,7 +927,21 @@ impl Client {
             config,
             identity,
             assets: Box::new(Assets::bundled()?),
+            transport_freshness: None,
         })
+    }
+
+    /// Observe the live zone transport clock outside the ordinary event handler.
+    /// The synchronous observer must be cheap, nonblocking and never panic.
+    /// It should only replace a latest value in a worker-bound cell; worker teardown
+    /// must clear that cell independently on panic or completion.
+    #[must_use]
+    pub fn with_transport_freshness(
+        mut self,
+        observer: std::sync::Arc<dyn Fn(TransportFreshness) + Send + Sync>,
+    ) -> Self {
+        self.transport_freshness = Some(observer);
+        self
     }
 
     /// Supply installed vision mechanics for the selected Titanium spell provider.
@@ -1038,6 +1056,7 @@ impl Client {
         handler: &mut dyn FnMut(ClientEvent) -> Result<()>,
     ) -> Result<()> {
         let mut events = Events::new(&self.config, handler);
+        events.set_transport_freshness(self.transport_freshness.clone());
         ensure!(
             !self.config.server.is_empty() || commands.is_some(),
             "choosing a world from the server list requires a command receiver"
@@ -1186,6 +1205,7 @@ struct Events<'a> {
     ready: Option<Instant>,
     /// Whether this attempt already sampled Titanium's unread rules tail.
     rules_tail_sampled: bool,
+    freshness: transport_freshness::Projection,
 }
 
 impl<'a> Events<'a> {
@@ -1207,11 +1227,26 @@ impl<'a> Events<'a> {
             gaps: gaps::Tally::default(),
             ready: None,
             rules_tail_sampled: false,
+            freshness: transport_freshness::Projection::default(),
         }
+    }
+
+    fn set_transport_freshness(&mut self, observer: Option<transport_freshness::Observer>) {
+        self.freshness.retire();
+        self.freshness = transport_freshness::Projection::new(self.spell_tables.run_id(), observer);
+    }
+
+    fn deliver(&mut self, event: ClientEvent) -> Result<()> {
+        if let Err(error) = (self.handler)(event) {
+            self.freshness.retire();
+            return Err(EventDeliveryError(error).into());
+        }
+        Ok(())
     }
 
     fn reset(&mut self) {
         let run_id = rand::random::<u64>();
+        self.freshness.reset(run_id);
         self.session_id = format!("{run_id:016x}");
         self.spell_tables = session::spell_tables::Sequence::new(run_id);
         self.liquid_inputs = session::hazards::Observations::default();
@@ -1226,13 +1261,19 @@ impl<'a> Events<'a> {
     }
 
     fn send(&mut self, event: ClientEvent) -> Result<()> {
+        if matches!(
+            &event,
+            ClientEvent::World(crate::world::WorldEvent::ZoneTransfer(_))
+        ) {
+            self.freshness.retire();
+        }
         if matches!(event, ClientEvent::Progress(ConnectionStage::Ready)) {
             self.ready.get_or_insert_with(Instant::now);
         }
         let revision = self.liquid_inputs.observe(&event);
-        (self.handler)(event).map_err(EventDeliveryError)?;
+        self.deliver(event)?;
         if let Some(revision) = revision {
-            (self.handler)(ClientEvent::World(revision)).map_err(EventDeliveryError)?;
+            self.deliver(ClientEvent::World(revision))?;
         }
         Ok(())
     }
