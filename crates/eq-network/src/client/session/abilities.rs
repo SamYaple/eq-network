@@ -253,10 +253,6 @@ impl Abilities {
 
     /// The admitted player and where they are, if the server type lists the
     /// ability and the player has it.
-    #[expect(
-        clippy::match_same_arms,
-        reason = "each RoF2 arm stays its own until a read of its program replaces it (6.489)"
-    )]
     fn usable<'w>(
         &self,
         ability: Ability,
@@ -271,7 +267,14 @@ impl Abilities {
         };
         let skills = player.skills.as_deref().unwrap_or_default();
         let known = match dialect {
-            GameDialect::Titanium => ability.known(skills, player.race),
+            GameDialect::Titanium => {
+                ability.known(skills, player.race)
+                    || (ability == Ability::Hide
+                        && eq_network_game::abilities::titanium_untrained_hide(
+                            player,
+                            world.own_actor_kind(),
+                        ))
+            }
             // Titanium's, inferred for RoF2 (6.489).
             GameDialect::Rof2 => ability.known(skills, player.race),
             GameDialect::EqMac => eqmac::known(ability, skills, player.race, player.class),

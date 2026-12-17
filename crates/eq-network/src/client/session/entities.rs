@@ -17,6 +17,9 @@ use eq_network_game::{
 use std::collections::BTreeMap;
 use std::time::Instant;
 
+mod own_actor;
+pub(super) use own_actor::OwnActor;
+
 /// What lets this feature, and no other, write its part of the shared world.
 pub(super) struct Owner(());
 
@@ -320,6 +323,8 @@ impl Feature for Entities {
         let Message::Event(event) = message else {
             return Ok(());
         };
+        let own_death = world.owns_death(event);
+        world.own_actor.write(&OWNER).observe(event, own_death);
         // Before admission there is no log; the charm is ignored all the same.
         if self.ignored_charm(event, world).is_none() {
             world.spawns.write(&OWNER).apply(event, *world.own_spawn);
@@ -428,6 +433,10 @@ impl Feature for Entities {
         }
     }
 
+    fn connection_ended(&mut self, world: &mut World) {
+        world.own_actor.write(&OWNER).retire();
+    }
+
     /// Keeps the table current; a corpse keeps its spawn ID.
     #[expect(
         clippy::match_same_arms,
@@ -442,6 +451,8 @@ impl Feature for Entities {
         let Message::Event(event) = message else {
             return Ok(());
         };
+        let own_death = world.owns_death(event);
+        world.own_actor.write(&OWNER).observe(event, own_death);
         if let Some(race) = self.ignored_charm(event, world) {
             out.log.diagnostic(format!(
                 "Ignored a charm of a race-{race} spawn, as the program does (0x453d7b)"

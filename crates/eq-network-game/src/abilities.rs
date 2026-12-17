@@ -25,6 +25,22 @@ use std::time::Duration;
 
 pub mod eqmac;
 
+/// The narrow untrained Hide fallback for a received ordinary Titanium profile.
+/// The caller must supply its current, admission-validated own actor kind.
+/// This neither replaces the raw rank nor establishes any server outcome.
+#[must_use]
+pub fn titanium_untrained_hide(
+    player: &crate::world::PlayerState,
+    own_kind: Option<crate::world::SpawnKind>,
+) -> bool {
+    player.spawn_id != 0
+        && player.class.is_some_and(|class| (1..=16).contains(&class))
+        && player.titanium_profile_type == Some(0)
+        && own_kind == Some(crate::world::SpawnKind::Player)
+        && matches!(player.race, 4 | 6 | 11)
+        && player.skills.as_deref().and_then(|skills| skills.get(29)) == Some(&0)
+}
+
 /// `OP_CombatAbility`: a strike at the target.
 pub const COMBAT_OPCODE: u16 = 0x5ee8;
 /// `OP_Taunt`.
@@ -1127,5 +1143,76 @@ mod tests {
         assert_eq!(answer(BEGGING_OPCODE, 20, 5, 0, b""), None);
         assert!(titanium_answer(BEGGING_OPCODE, &[0; 19]).is_err());
         assert!(titanium_answer(PICK_POCKET_OPCODE, &[0; 28]).is_err());
+    }
+
+    fn untrained_profile() -> crate::world::PlayerState {
+        let mut profile = vec![0; 19592];
+        profile[8..12].copy_from_slice(&11_u32.to_le_bytes());
+        profile[12..16].copy_from_slice(&9_u32.to_le_bytes());
+        let mut spawn = vec![0; 385];
+        spawn[340..344].copy_from_slice(&7_u32.to_le_bytes());
+        crate::world::titanium_player(&profile, &spawn, 512.0).unwrap()
+    }
+
+    #[test]
+    fn titanium_zero_hide_requires_received_ordinary_facts_without_changing_known() {
+        use crate::world::SpawnKind;
+        let original = untrained_profile();
+        assert!(titanium_untrained_hide(&original, Some(SpawnKind::Player)));
+        assert!(!Ability::Hide.known(original.skills.as_deref().unwrap(), original.race));
+        for kind in [
+            None,
+            Some(SpawnKind::Npc),
+            Some(SpawnKind::PlayerCorpse),
+            Some(SpawnKind::Unknown(17)),
+        ] {
+            assert!(!titanium_untrained_hide(&original, kind));
+        }
+        for profile_type in [None, Some(1), Some(3), Some(u32::MAX)] {
+            let mut player = original.clone();
+            player.titanium_profile_type = profile_type;
+            assert!(!titanium_untrained_hide(&player, Some(SpawnKind::Player)));
+        }
+        for class in [None, Some(0), Some(17)] {
+            let mut player = original.clone();
+            player.class = class;
+            assert!(!titanium_untrained_hide(&player, Some(SpawnKind::Player)));
+        }
+        for skills in [None, Some(vec![0; 29])] {
+            let mut player = original.clone();
+            player.skills = skills;
+            assert!(!titanium_untrained_hide(&player, Some(SpawnKind::Player)));
+        }
+        let mut zero_id = original;
+        zero_id.spawn_id = 0;
+        assert!(!titanium_untrained_hide(&zero_id, Some(SpawnKind::Player)));
+    }
+
+    #[test]
+    fn titanium_zero_hide_keeps_playable_races_and_positive_ranks_distinct() {
+        use crate::world::SpawnKind;
+        let original = untrained_profile();
+        for race in [1, 4, 6, 11, 77, 98, 112, 130, 0] {
+            let mut player = original.clone();
+            player.race = race;
+            for class in 1..=16 {
+                player.class = Some(class);
+                assert_eq!(
+                    titanium_untrained_hide(&player, Some(SpawnKind::Player)),
+                    matches!(race, 4 | 6 | 11)
+                );
+            }
+            for rank in [1, 50, 200, 253, 254, 255, u32::MAX] {
+                player.skills.as_mut().unwrap()[29] = rank;
+                assert!(!titanium_untrained_hide(&player, Some(SpawnKind::Player)));
+                assert!(Ability::Hide.known(player.skills.as_deref().unwrap(), race));
+            }
+        }
+        assert!(!eqmac::known(
+            Ability::Hide,
+            original.skills.as_deref().unwrap(),
+            original.race,
+            original.class
+        ));
     }
 }
