@@ -769,3 +769,55 @@ fn alternate_ordinary_lease_survives_reach_and_action_checks_and_is_not_pickup_b
         .unwrap()
     );
 }
+
+#[test]
+fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let click = || ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    let answer = || {
+        let mut reply = ordinary_open_answer();
+        let Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view))) = &mut reply[0]
+        else {
+            unreachable!()
+        };
+        view.object_type = 19;
+        view.name = "Barrel".into();
+        reply
+    };
+    testing::run(|out| apply_commands_now(&[click()], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    testing::run(|out| hear(answer(), &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    assert!(world.container.is_open());
+    let close = ClientCommand::Container(
+        Stamp::now(5).on(eq_network_game::tradeskills::ContainerCommand::Close { drop_id: 71 }),
+    );
+    let closing =
+        testing::run(|out| apply_commands_now(&[close], &mut features, &mut world, out, true));
+    closing.result.unwrap();
+    assert_eq!(closing.sent.len(), 1);
+    assert!(!world.container.idle(), "sending a close is not release");
+    testing::run(|out| {
+        hear(
+            vec![Message::Event(WorldEvent::Inventory(
+                eq_network_game::inventory::InventoryUpdate::WorldEmptied,
+            ))],
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    })
+    .result
+    .unwrap();
+    assert!(world.container.idle());
+    testing::run(|out| apply_commands_now(&[click()], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    let reopened = testing::run(|out| hear(answer(), &mut features, &mut world, out, true));
+    reopened.result.unwrap();
+    assert!(reopened.sent.is_empty());
+    assert!(world.container.is_open());
+}
