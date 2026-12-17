@@ -37,7 +37,7 @@ pub(super) struct Owner(());
 /// This feature's token for [`super::feature::Owned::write`].
 const OWNER: Owner = Owner(());
 
-const OPEN_WINDOW: Duration = Duration::from_secs(8);
+pub(super) const OPEN_WINDOW: Duration = Duration::from_secs(8);
 
 /// How long a combine on TAKP or Quarm waits for the server's reset before
 /// the session lets the player combine again. Both servers refuse some
@@ -53,6 +53,13 @@ const EQMAC_COMBINE_WINDOW: Duration = Duration::from_secs(10);
 #[derive(Debug, Default)]
 pub(super) struct OpenContainer(Option<Container>);
 
+/// The successful click generation carried through an owned close.
+#[derive(Clone, Copy, Debug)]
+struct Rearm {
+    placement: Instant,
+    revision: u64,
+}
+
 /// Where the player's world container stands.
 #[derive(Clone, Debug)]
 enum Container {
@@ -63,6 +70,7 @@ enum Container {
         placement: Instant,
         submitted: Instant,
         retired: bool,
+        reply_kind: Option<u32>,
     },
     /// Open for the player.
     Open {
@@ -70,6 +78,7 @@ enum Container {
         placement: Instant,
         received: Instant,
         scope: Scope,
+        rearm: Option<Rearm>,
     },
     /// The close was sent. Its station-only inventory stream is retiring.
     Closing {
@@ -78,6 +87,7 @@ enum Container {
         owned: bool,
         /// A full clear arrived, but it may have belonged to a combine.
         cleared: bool,
+        rearm: Option<Rearm>,
     },
     /// The untagged station inventory stream can no longer be attributed.
     Blocked,
@@ -90,9 +100,25 @@ impl OpenContainer {
     }
 
     /// Whether no world container is asked for, open, closing or blocked.
-    #[cfg(test)]
     pub(super) const fn idle(&self) -> bool {
         self.0.is_none()
+    }
+
+    fn asked(
+        drop_id: u32,
+        actor: u16,
+        placement: Instant,
+        submitted: Instant,
+        reply_kind: Option<u32>,
+    ) -> Container {
+        Container::Asked {
+            drop_id,
+            actor,
+            placement,
+            submitted,
+            retired: false,
+            reply_kind,
+        }
     }
 
     /// Whether the player asked to open this container and waits for it.
@@ -128,11 +154,12 @@ impl OpenContainer {
         }
     }
 
-    fn closing(view: &ContainerView, owned: bool) -> Container {
+    fn closing(view: &ContainerView, owned: bool, rearm: Option<Rearm>) -> Container {
         Container::Closing {
             view: view.clone(),
             owned,
             cleared: false,
+            rearm,
         }
     }
 
@@ -294,7 +321,15 @@ impl Tradeskills {
             world.inventory.received() && !world.inventory.stale(),
             "The world container inventory is unavailable.",
         )?;
-        if self.scope == Scope::Ordinary {
+        if self.scope == Scope::Ordinary
+            || matches!(
+                world.container.0,
+                Some(Container::Open {
+                    scope: Scope::Ordinary,
+                    ..
+                })
+            )
+        {
             station_ingredients(&world.inventory)?;
         }
         Ok(())
@@ -378,18 +413,69 @@ impl Tradeskills {
         .err()
     }
 
+    fn adopt_click(&self, view: &ContainerView, world: &mut World, out: &Out<'_, '_>) -> bool {
+        let valid = view.open
+            && matches!(view.object_type, 15 | 17 | 19 | 21 | 22)
+            && world.container.idle()
+            && self.combining.is_none()
+            && !self.station_clear_pending
+            && world.body.travel_pending() != Some(true)
+            && world.inventory.received()
+            && !world.inventory.stale()
+            && !world.inventory.predicted()
+            && world.inventory.projected_cursor_empty()
+            && world.coins.cursor.is_empty()
+            && world.exchange.is_none()
+            && !world.inventory.station_moves_unconfirmed()
+            && world.inventory.items().keys().all(|slot| !slot.is_world())
+            && world.player_at().is_some_and(|(actor, position)| {
+                u32::from(actor) == view.player_id
+                    && world
+                        .objects
+                        .entries()
+                        .get(&view.drop_id)
+                        .is_some_and(|object| {
+                            out.wire.reaches().objects.admits(position, object.position)
+                        })
+            });
+        if !valid {
+            return false;
+        }
+        let Some(placement) = world.objects.placement(view.drop_id) else {
+            return false;
+        };
+        let Some((actor, _)) = world.player_at() else {
+            return false;
+        };
+        world.container.write(&OWNER).0 = Some(OpenContainer::asked(
+            view.drop_id,
+            actor,
+            placement,
+            out.now,
+            Some(view.object_type),
+        ));
+        true
+    }
+
     fn container_reply(
         &mut self,
         view: &ContainerView,
         world: &mut World,
         out: &mut Out<'_, '_>,
     ) -> Result<()> {
+        let clicked =
+            world.container.idle() && world.objects.clicked(view, world.session_id(), out.now);
+        world.settle_object_click(view.drop_id, clicked);
+        if clicked && !self.adopt_click(view, world, out) && view.open {
+            out.request_or_end(&close_request(view))?;
+        }
         if !world.container.expects(view.drop_id) {
             if view.open && !world.container.represents(view) {
                 // GroundObjects closed this unasked open. Preserve its
                 // retirement stream or discard ambiguous station-only data.
                 if world.container.0.is_none() {
-                    world.container.write(&OWNER).0 = Some(OpenContainer::closing(view, false));
+                    world.container.write(&OWNER).0 =
+                        Some(OpenContainer::closing(view, false, None));
                 } else {
                     self.block_station(world, out)?;
                 }
@@ -401,6 +487,7 @@ impl Tradeskills {
             placement,
             submitted,
             retired,
+            reply_kind,
             ..
         }) = world.container.write(&OWNER).0.take()
         else {
@@ -419,23 +506,36 @@ impl Tradeskills {
                 .entries()
                 .get(&view.drop_id)
                 .is_some_and(|object| {
-                    if self.scope == Scope::Ordinary {
+                    if let Some(kind) = reply_kind {
+                        kind == view.object_type
+                    } else if self.scope == Scope::Ordinary {
                         object.ordinary_station_kind().map(u32::from) == Some(view.object_type)
                     } else {
                         object.object_type == view.object_type
                     }
                 });
         if current {
+            let rearm = reply_kind
+                .and_then(|_| world.objects.click_revision(view.drop_id))
+                .map(|revision| Rearm {
+                    placement,
+                    revision,
+                });
             world.container.write(&OWNER).0 = Some(Container::Open {
                 view: view.clone(),
                 placement,
                 received: out.now,
-                scope: self.scope,
+                rearm,
+                scope: if reply_kind.is_some() {
+                    Scope::Ordinary
+                } else {
+                    self.scope
+                },
             });
         } else {
             if same_placement {
                 out.request_or_end(&close_request(view))?;
-                world.container.write(&OWNER).0 = Some(OpenContainer::closing(view, false));
+                world.container.write(&OWNER).0 = Some(OpenContainer::closing(view, false, None));
             } else {
                 self.block_station(world, out)?;
             }
@@ -526,6 +626,7 @@ impl Feature for Tradeskills {
                 stamp: Stamp { created, .. },
                 command: ContainerCommand::Open { drop_id, .. },
             }) => {
+                world.retire_object_clicks();
                 let ordered_reopen = self.scope == Scope::All && self.combining.is_none();
                 return open(
                     drop_id,
@@ -539,7 +640,10 @@ impl Feature for Tradeskills {
             ClientCommand::Container(Stamped {
                 stamp: Stamp { created, .. },
                 command: ContainerCommand::Close { drop_id, .. },
-            }) if world.container.may_close(drop_id, created) => return Ok(close(world, out)?),
+            }) if world.container.may_close(drop_id, created) => {
+                world.retire_other_object_clicks(drop_id);
+                return Ok(close(world, out)?);
+            }
             ClientCommand::Container(Stamped {
                 command: ContainerCommand::Close { .. },
                 ..
@@ -683,8 +787,12 @@ impl Feature for Tradeskills {
             }
             Message::Event(WorldEvent::Inventory(InventoryUpdate::WorldEmptied)) => {
                 let may_be_combine_clear = std::mem::take(&mut self.station_clear_pending);
-                if let Some(Container::Closing { owned, cleared, .. }) =
-                    &mut world.container.write(&OWNER).0
+                if let Some(Container::Closing {
+                    view,
+                    owned,
+                    cleared,
+                    rearm,
+                }) = &mut world.container.write(&OWNER).0
                 {
                     if *owned && may_be_combine_clear {
                         // With a reset-only failure this can be the close's only
@@ -692,7 +800,22 @@ impl Feature for Tradeskills {
                         // stream after the reset.
                         *cleared = true;
                     } else {
+                        let released = if *owned {
+                            (*rearm).map(|origin| {
+                                (
+                                    view.drop_id,
+                                    view.player_id,
+                                    origin.placement,
+                                    origin.revision,
+                                )
+                            })
+                        } else {
+                            None
+                        };
                         world.container.write(&OWNER).0 = None;
+                        if let Some((id, actor, placement, revision)) = released {
+                            world.release_object_click(id, actor, placement, revision);
+                        }
                     }
                 }
             }
@@ -841,13 +964,9 @@ fn open(
     let error = match checked {
         Ok((actor, placement)) => {
             out.request(&Request::OpenContainer(drop_id))?;
-            world.container.write(&OWNER).0 = Some(Container::Asked {
-                drop_id,
-                actor,
-                placement,
-                submitted: out.now,
-                retired: false,
-            });
+            world.container.write(&OWNER).0 = Some(OpenContainer::asked(
+                drop_id, actor, placement, out.now, None,
+            ));
             None
         }
         Err(refused) => Some(refused.reason().to_owned()),
@@ -918,9 +1037,10 @@ fn keep_in_reach(
 /// answer is forgotten, and that answer closed when it comes.
 fn close(world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
     match &mut world.container.write(&OWNER).0 {
-        Some(Container::Open { view, .. }) => {
+        Some(Container::Open { view, rearm, .. }) => {
             out.request_or_end(&close_request(view))?;
-            world.container.write(&OWNER).0 = Some(OpenContainer::closing(view, true));
+            let closing = OpenContainer::closing(view, true, *rearm);
+            world.container.write(&OWNER).0 = Some(closing);
         }
         Some(Container::Asked { retired, .. }) => {
             *retired = true;

@@ -640,6 +640,41 @@ impl World {
         self.news.push(message);
     }
 
+    /// Retire a provisional object click after the station owner reads its answer.
+    pub(super) fn retire_object_click(&mut self, id: u32) {
+        self.objects.value.retire_click(id);
+    }
+
+    /// Explicit station transitions retire provisional clicks without reserving them.
+    pub(super) fn retire_object_clicks(&mut self) {
+        self.objects.value.retire_clicks();
+    }
+
+    pub(super) fn settle_object_click(&mut self, id: u32, solicited: bool) {
+        if solicited {
+            self.objects.value.consume_click(id);
+        } else {
+            self.objects.value.retire_click(id);
+        }
+    }
+
+    pub(super) fn retire_other_object_clicks(&mut self, id: u32) {
+        self.objects.value.retire_other_clicks(id);
+    }
+
+    /// A uniquely opened station's settled close retires its old click generation.
+    pub(super) fn release_object_click(
+        &mut self,
+        id: u32,
+        actor: u32,
+        placement: Instant,
+        revision: u64,
+    ) {
+        if self.is_player(actor) && self.objects.placement(id) == Some(placement) {
+            self.objects.value.rearm_click(id, revision);
+        }
+    }
+
     /// Own death knowledge, separate from packet details used by corpse owners.
     pub(super) fn owns_death(&self, event: &eq_network_game::world::WorldEvent) -> bool {
         use eq_network_game::world::WorldEvent;

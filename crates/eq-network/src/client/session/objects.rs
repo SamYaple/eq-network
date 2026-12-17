@@ -2,6 +2,8 @@
 //! and pickups. A world container such as a forge is the tradeskills
 //! feature's to open and close; one that opens for this player without being
 //! asked for is closed again, so the server does not keep it in use.
+mod clicks;
+
 use super::{
     feature::{Feature, Handled, Out, Refused, World},
     ClientCommand, ClientEvent,
@@ -38,6 +40,7 @@ const PICKUP_WINDOW: Duration = Duration::from_secs(3);
 #[derive(Debug)]
 pub(super) struct GroundObjects {
     results: PickupResults,
+    item_container_answers: bool,
 }
 
 /// Preserve the established Titanium path while `EQMac`'s separate result and
@@ -64,6 +67,10 @@ impl GroundObjects {
     )]
     pub(super) fn for_generation(generation: eq_network_game::GameDialect) -> Self {
         Self {
+            item_container_answers: match generation {
+                eq_network_game::GameDialect::Titanium => true,
+                eq_network_game::GameDialect::EqMac | eq_network_game::GameDialect::Rof2 => false,
+            },
             results: match generation {
                 eq_network_game::GameDialect::EqMac => PickupResults::SeparateCursorDelivery,
                 eq_network_game::GameDialect::Titanium => PickupResults::Existing,
@@ -96,6 +103,7 @@ impl PickupResults {
 #[derive(Debug, Default)]
 pub(super) struct ZoneObjects {
     table: Objects,
+    clicks: clicks::Clicks,
     /// An ID may be placed again after removal or a model/position change.
     /// A request made before that placement must not act on its replacement.
     placed_at: BTreeMap<u32, Instant>,
@@ -137,16 +145,48 @@ impl From<Objects> for ZoneObjects {
 }
 
 impl ZoneObjects {
+    pub(super) fn clicked(&self, view: &ContainerView, admission: u64, now: Instant) -> bool {
+        self.clicks.expected(
+            view.drop_id,
+            admission,
+            view.player_id,
+            self.placement(view.drop_id),
+            now,
+        )
+    }
+    pub(super) fn click_revision(&self, id: u32) -> Option<u64> {
+        self.clicks.revision(id)
+    }
+    pub(super) fn rearm_click(&mut self, id: u32, revision: u64) {
+        self.clicks.rearm(id, revision);
+    }
+    pub(super) fn consume_click(&mut self, id: u32) {
+        self.clicks.consume(id);
+    }
+    pub(super) fn retire_other_clicks(&mut self, id: u32) {
+        self.clicks.retire_except(Some(id));
+    }
+    pub(super) fn retire_clicks(&mut self) {
+        self.clicks.retire_all();
+    }
+
+    pub(super) fn retire_click(&mut self, id: u32) {
+        self.clicks.retire(id);
+    }
+
     /// Records placements alongside the table through this module's one owner.
     fn apply(&mut self, update: &ObjectUpdate, now: Instant) {
         match update {
             ObjectUpdate::Snapshot(objects) => {
+                self.clicks.retire_all();
                 self.placed_at = objects.iter().map(|object| (object.drop_id, now)).collect();
             }
             ObjectUpdate::Spawn(object) => {
+                self.clicks.retire(object.drop_id);
                 self.placed_at.insert(object.drop_id, now);
             }
             ObjectUpdate::Remove { drop_id, .. } => {
+                self.clicks.retire(*drop_id);
                 self.placed_at.remove(drop_id);
             }
             ObjectUpdate::Kept { .. }
@@ -179,6 +219,13 @@ impl ZoneObjects {
     /// cancellation, an old refusal or cursor packet cannot settle a new click.
     /// The inventory owner alone applies authoritative item updates.
     fn pickup_news(&mut self, event: &WorldEvent) {
+        if matches!(
+            event,
+            WorldEvent::Inventory(InventoryUpdate::Cursor(_) | InventoryUpdate::Snapshot(_))
+                | WorldEvent::Objects(ObjectUpdate::Kept { .. })
+        ) {
+            self.clicks.retire_pending();
+        }
         if matches!(event, WorldEvent::Inventory(InventoryUpdate::Snapshot(_))) {
             self.cancel_pickup();
             return;
@@ -315,6 +362,17 @@ impl Feature for GroundObjects {
                     .player_at()
                     .ok_or_else(|| anyhow!("player is unavailable"))?;
                 out.request(&request)?;
+                if self.item_container_answers {
+                    if let Some(placement) = world.objects.placement(*drop_id) {
+                        let admission = world.session_id();
+                        let idle = world.container.idle();
+                        world
+                            .objects
+                            .write(&OWNER)
+                            .clicks
+                            .record(*drop_id, admission, player_id, placement, out.now, idle);
+                    }
+                }
                 world.objects.write(&OWNER).pickup =
                     self.results.sent(*drop_id, player_id, out.now);
                 None
@@ -343,6 +401,9 @@ impl Feature for GroundObjects {
         let Message::Event(event) = message else {
             return Ok(());
         };
+        if world.owns_death(event) {
+            world.objects.write(&OWNER).clicks.retire_all();
+        }
         world.objects.write(&OWNER).pickup_news(event);
         let WorldEvent::Objects(update) = event else {
             return Ok(());
@@ -351,8 +412,12 @@ impl Feature for GroundObjects {
         let ObjectUpdate::Container(view) = update else {
             return Ok(());
         };
+        if !world.is_player(view.player_id) {
+            world.objects.write(&OWNER).clicks.retire(view.drop_id);
+        }
         if view.open
             && world.is_player(view.player_id)
+            && !(world.container.idle() && world.objects.clicked(view, world.session_id(), out.now))
             && !world.container.expects(view.drop_id)
             && !world.container.represents(view)
         {
@@ -507,6 +572,21 @@ mod tests {
             .unwrap(),
             Request::PickUp(71)
         );
+    }
+
+    #[test]
+    fn provisional_answers_are_titanium_only_and_keep_existing_pickup_waits() {
+        use eq_network_game::GameDialect;
+        let now = Instant::now();
+        for (generation, provisional, pending) in [
+            (GameDialect::Titanium, true, false),
+            (GameDialect::EqMac, false, true),
+            (GameDialect::Rof2, false, false),
+        ] {
+            let ground = GroundObjects::for_generation(generation);
+            assert_eq!(ground.item_container_answers, provisional);
+            assert_eq!(ground.results.sent(71, 7, now).is_some(), pending);
+        }
     }
 }
 

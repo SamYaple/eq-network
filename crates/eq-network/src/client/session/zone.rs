@@ -356,6 +356,16 @@ impl Features {
         world: &mut World,
         out: &mut Out<'_, '_>,
     ) -> Result<()> {
+        // A provisional click cannot suppress the close without a lease owner.
+        if let Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view))) = message {
+            if !self.provided.iter().any(|feature| {
+                feature
+                    .capabilities()
+                    .contains(&Capability::WorldContainers)
+            }) {
+                world.retire_object_click(view.drop_id);
+            }
+        }
         for feature in &mut self.provided {
             let observed = if let Some(tails) = tails {
                 feature.observe_received(message, Some(tails), world, out)
@@ -972,7 +982,11 @@ fn hear_received(
             Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view)))
                 if view.open && world.is_player(view.player_id) =>
             {
-                Some(world.container.expects(view.drop_id))
+                Some(
+                    world.container.expects(view.drop_id)
+                        || (world.container.idle()
+                            && world.objects.clicked(view, world.session_id(), out.now)),
+                )
             }
             _ => None,
         };
