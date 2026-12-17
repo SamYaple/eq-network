@@ -293,23 +293,33 @@ fn p99_bandage_result_or_expiry_releases_unrelated_moves_but_keeps_stock_uncerta
     let server = servers::server_type(protocol);
     let wire = server.wire();
     // Ended (including the refusal/interruption), released, or no answer.
-    for (ending, stock_first) in [
+    for (target, ending, stock_first) in [
         (Some(1), false),
+        (Some(4), false),
+        (Some(5), false),
+        (Some(6), false),
         (Some(7), false),
         (Some(8), false),
         (None, false),
         (Some(1), true),
         (None, true),
-    ] {
+    ]
+    .into_iter()
+    .flat_map(|(ending, stock_first)| [(7, ending, stock_first), (46, ending, stock_first)])
+    {
         let mut bandage = stack(251, 2);
         bandage.rules.item_type = bind_wound::BANDAGE;
         let mut bag = testing::item(22);
         bag.bag_slots = 8;
         let (mut features, mut world) = setup(protocol, vec![bag, bandage, testing::item(24)]);
+        world.spawns.insert(testing::spawn(
+            46,
+            eq_network_game::world::SpawnKind::Player,
+        ));
         world.posture.observed(PostureState::Standing);
         testing::run_on(wire, |out| {
             hear(
-                vec![Message::Event(WorldEvent::Target(Some(7)))],
+                vec![Message::Event(WorldEvent::Target(Some(target)))],
                 &mut features,
                 &mut world,
                 out,
@@ -336,7 +346,10 @@ fn p99_bandage_result_or_expiry_releases_unrelated_moves_but_keeps_stock_uncerta
             apply_commands_now(&[attempt], &mut features, &mut world, out, true)
         });
         sent.result.unwrap();
-        assert_eq!(sent.sent, [bind_wound::encode(7), testing::bandage_kneel()]);
+        assert_eq!(
+            sent.sent,
+            [bind_wound::encode(target), testing::bandage_kneel()]
+        );
         assert_eq!(world.posture.current(), Some(PostureState::Bandaging));
         assert!(world.inventory.bandage_stock_pending());
         let unrelated_move = command(&world, 24, 30, MoveQuantity::Whole);
@@ -2225,9 +2238,10 @@ fn standing_titanium_bandage_refuses_real_motion_until_terminal_reply() {
         world::{PostureState, SpawnKind},
     };
     use std::time::Duration;
-    // P99 keeps its existing self-only admission; ordinary Titanium also targets another player.
+    // Both Titanium providers keep the bandager still for self and selected other players.
     for (protocol, target) in [
         (ServerProtocol::Project1999, 7),
+        (ServerProtocol::Project1999, 46),
         (ServerProtocol::EqEmu, 7),
         (ServerProtocol::EqEmu, 46),
     ] {
@@ -2303,3 +2317,5 @@ fn standing_titanium_bandage_refuses_real_motion_until_terminal_reply() {
             .is_some_and(|position| position.x > 0.0));
     }
 }
+
+mod selected_bandage;
