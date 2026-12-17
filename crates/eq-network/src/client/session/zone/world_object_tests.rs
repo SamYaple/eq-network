@@ -485,11 +485,15 @@ fn ambiguous_item_click_fixture() -> (Features, World) {
 }
 
 fn ordinary_open_answer() -> Vec<Message> {
+    container_open_answer(17, b"Forge")
+}
+
+fn container_open_answer(kind: u32, name: &[u8]) -> Vec<Message> {
     let mut body = vec![0; 92];
-    for (offset, value) in [(0, 7_u32), (4, 71), (8, 1), (12, 17), (20, 1)] {
+    for (offset, value) in [(0, 7_u32), (4, 71), (8, 1), (12, kind), (20, 1)] {
         body[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
     }
-    body[28..33].copy_from_slice(b"Forge");
+    body[28..28 + name.len()].copy_from_slice(name);
     read(
         ServerProtocol::Project1999,
         eq_network_game::objects::CONTAINER_OPCODE,
@@ -774,16 +778,7 @@ fn alternate_ordinary_lease_survives_reach_and_action_checks_and_is_not_pickup_b
 fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
     let (mut features, mut world) = ambiguous_item_click_fixture();
     let click = || ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
-    let answer = || {
-        let mut reply = ordinary_open_answer();
-        let Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view))) = &mut reply[0]
-        else {
-            unreachable!()
-        };
-        view.object_type = 19;
-        view.name = "Barrel".into();
-        reply
-    };
+    let answer = || container_open_answer(19, b"Barrel");
     testing::run(|out| apply_commands_now(&[click()], &mut features, &mut world, out, true))
         .result
         .unwrap();
@@ -802,7 +797,7 @@ fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
     testing::run(|out| {
         hear(
             vec![Message::Event(WorldEvent::Inventory(
-                eq_network_game::inventory::InventoryUpdate::WorldEmptied,
+                eq_network_game::inventory::InventoryUpdate::Cursor(Vec::new()),
             ))],
             &mut features,
             &mut world,
@@ -812,6 +807,29 @@ fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
     })
     .result
     .unwrap();
+    let released = testing::run(|out| {
+        hear(
+            read(
+                ServerProtocol::Project1999,
+                0x21ed,
+                &[1, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    });
+    released.result.unwrap();
+    assert!(
+        released.events.iter().any(|event| matches!(
+            event,
+            ClientEvent::World(WorldEvent::Inventory(
+                eq_network_game::inventory::InventoryUpdate::WorldEmptied
+            ))
+        )),
+        "the client receives the existing release event"
+    );
     assert!(world.container.idle());
     testing::run(|out| apply_commands_now(&[click()], &mut features, &mut world, out, true))
         .result
@@ -820,4 +838,132 @@ fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
     reopened.result.unwrap();
     assert!(reopened.sent.is_empty());
     assert!(world.container.is_open());
+}
+
+#[test]
+fn a_possible_combine_clear_does_not_rearm_the_closing_click() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let click = ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    testing::run(|out| apply_commands_now(&[click], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    testing::run(|out| hear(ordinary_open_answer(), &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    let item = testing::item(4000);
+    testing::run(|out| {
+        hear(
+            vec![Message::Event(WorldEvent::Inventory(
+                eq_network_game::inventory::InventoryUpdate::Set(vec![item]),
+            ))],
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    })
+    .result
+    .unwrap();
+    let combine = ClientCommand::Container(Stamp::now(5).on(
+        eq_network_game::tradeskills::ContainerCommand::Combine {
+            container: eq_network_game::inventory::InventorySlot(1000),
+        },
+    ));
+    let sent =
+        testing::run(|out| apply_commands_now(&[combine], &mut features, &mut world, out, true));
+    sent.result.unwrap();
+    assert_eq!(sent.sent.len(), 1);
+    let close = ClientCommand::Container(
+        Stamp::now(5).on(eq_network_game::tradeskills::ContainerCommand::Close { drop_id: 71 }),
+    );
+    testing::run(|out| apply_commands_now(&[close], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    let clear = || {
+        read(
+            ServerProtocol::Project1999,
+            0x21ed,
+            &[1, 0, 0, 0, 0, 0, 0, 0],
+        )
+    };
+    testing::run(|out| hear(clear(), &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    assert!(!world.container.idle());
+    assert_eq!(world.objects.click_revision(71), Some(1));
+    testing::run(|out| {
+        hear(
+            vec![Message::Event(WorldEvent::Combine(
+                eq_network_game::tradeskills::CombineUpdate::Answered,
+            ))],
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    })
+    .result
+    .unwrap();
+    testing::run(|out| hear(clear(), &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    assert!(world.container.idle());
+    assert_eq!(world.objects.click_revision(71), None);
+}
+
+#[test]
+fn settled_alternate_close_rejects_replay_without_a_new_click() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let click = ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    testing::run(|out| apply_commands_now(&[click], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    testing::run(|out| {
+        hear(
+            container_open_answer(19, b"Barrel"),
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    })
+    .result
+    .unwrap();
+    let close = ClientCommand::Container(
+        Stamp::now(5).on(eq_network_game::tradeskills::ContainerCommand::Close { drop_id: 71 }),
+    );
+    testing::run(|out| apply_commands_now(&[close], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    testing::run(|out| {
+        hear(
+            read(
+                ServerProtocol::Project1999,
+                0x21ed,
+                &[1, 0, 0, 0, 0, 0, 0, 0],
+            ),
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    })
+    .result
+    .unwrap();
+    assert!(world.container.idle());
+    let replay = testing::run(|out| {
+        hear(
+            container_open_answer(19, b"Barrel"),
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    });
+    replay.result.unwrap();
+    assert_eq!(replay.sent.len(), 1);
+    assert!(!world.container.is_open());
+    assert!(!replay.events.iter().any(|event| matches!(event,
+        ClientEvent::World(WorldEvent::Objects(ObjectUpdate::Container(view))) if view.open
+    )));
 }

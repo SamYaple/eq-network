@@ -154,6 +154,18 @@ impl ZoneObjects {
             now,
         )
     }
+    pub(super) fn click_revision(&self, id: u32) -> Option<u64> {
+        self.clicks.revision(id)
+    }
+    pub(super) fn rearm_click(&mut self, id: u32, revision: u64) {
+        self.clicks.rearm(id, revision);
+    }
+    pub(super) fn consume_click(&mut self, id: u32) {
+        self.clicks.consume(id);
+    }
+    pub(super) fn retire_other_clicks(&mut self, id: u32) {
+        self.clicks.retire_except(Some(id));
+    }
     pub(super) fn retire_clicks(&mut self) {
         self.clicks.retire_all();
     }
@@ -212,7 +224,7 @@ impl ZoneObjects {
             WorldEvent::Inventory(InventoryUpdate::Cursor(_) | InventoryUpdate::Snapshot(_))
                 | WorldEvent::Objects(ObjectUpdate::Kept { .. })
         ) {
-            self.clicks.retire_all();
+            self.clicks.retire_pending();
         }
         if matches!(event, WorldEvent::Inventory(InventoryUpdate::Snapshot(_))) {
             self.cancel_pickup();
