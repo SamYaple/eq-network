@@ -1183,12 +1183,7 @@ fn p99_known_era_absences_and_refused_spell_deletion_stay_unoffered() {
             assert!(!offered.contains(&absent), "{absent:?} local={local_only}");
         }
         // Profile observation remains reader-only rather than becoming an action grant.
-        assert!(p99
-            .bandolier(&setup)
-            .unwrap()
-            .feature
-            .capabilities()
-            .is_empty());
+        assert_eq!(p99.bandolier(&setup).unwrap().feature.capabilities(), []);
         assert!(listed(p99, true).contains(&Capability::Map));
         assert!(!offers(p99).contains(&Capability::Map));
     }
@@ -1277,7 +1272,7 @@ fn titanium_auto_consent_requires_an_explicit_current_admission_command() {
             feature.handle(&choice(4), &mut world, out)
         });
         stale.result.unwrap();
-        assert!(stale.sent.is_empty());
+        assert_eq!(stale.sent, []);
         let sent = testing::run_on(server.wire(), |out| {
             feature.handle(&choice(5), &mut world, out)
         });
@@ -1299,7 +1294,7 @@ fn titanium_auto_consent_requires_an_explicit_current_admission_command() {
             feature.handle(&choice(5), &mut world, out)
         });
         repeated.result.unwrap();
-        assert!(repeated.sent.is_empty());
+        assert_eq!(repeated.sent, []);
         let manual = ClientCommand::Corpse(Stamp::now(5).on(CorpseCommand::Consent {
             name: "Friend".into(),
             given: true,

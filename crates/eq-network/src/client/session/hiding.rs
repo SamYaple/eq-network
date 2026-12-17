@@ -8,7 +8,7 @@
 //! (`zone/client_process.cpp` `Client::CancelSneakHide`; not yet recorded
 //! from the client). Without the answer the player stays hidden from the
 //! zone, NPCs included, until they move. Both Titanium policies offer the
-//! same answer on EQEmu and P99; attended P99
+//! same answer on `EQEmu` and P99. Attended P99
 //! verification remains pending. TAKP and Quarm end hiding themselves before
 //! they tell the player and retain their existing behavior.
 use super::feature::{Feature, Out, World};
