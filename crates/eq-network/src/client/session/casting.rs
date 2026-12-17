@@ -548,8 +548,8 @@ impl Casting {
         self
     }
 
-    /// Offers Titanium's `/stopcast`. `EQEmu` only for now: it ends a cast
-    /// without moving, and P99's own handling of it is unchecked.
+    /// Offers Titanium's `/stopcast`, ending a cast without moving. Both
+    /// Titanium policies offer it; deployed P99 verification remains pending.
     pub(super) fn with_cast_stop(mut self) -> Self {
         self.cast_stop = true;
         self

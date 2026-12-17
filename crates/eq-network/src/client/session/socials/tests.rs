@@ -424,8 +424,7 @@ fn sheathe_and_aggressive_flip_their_bit_in_two_opcodes_and_say_nothing() {
         )]
     );
 
-    // P99 and the Mac servers offer neither: P99's first use is
-    // attended, and the EQMac program's forms are unread.
+    // P99 offers the same manual Titanium request; the Mac forms stay unchanged.
     let command = ClientCommand::Social(
         Stamp {
             session_id: 5,
@@ -436,12 +435,12 @@ fn sheathe_and_aggressive_flip_their_bit_in_two_opcodes_and_say_nothing() {
         }),
     );
     assert!(Socials::default().owns(&command));
-    assert!(!Socials::project1999().owns(&command));
+    assert!(Socials::project1999().owns(&command));
     assert!(!Socials::eqmac().owns(&command));
     assert!(Socials::default()
         .capabilities()
         .contains(&crate::world::Capability::WeaponStances));
-    assert!(!Socials::project1999()
+    assert!(Socials::project1999()
         .capabilities()
         .contains(&crate::world::Capability::WeaponStances));
 }
@@ -477,7 +476,7 @@ fn rewind_sends_an_empty_message_on_eqemu_and_p99_and_says_nothing() {
 }
 
 #[test]
-fn movelog_and_webupdate_go_on_eqemu_only_and_say_nothing() {
+fn movelog_and_webupdate_go_on_both_titanium_policies_and_say_nothing() {
     let command = |social| {
         ClientCommand::Social(
             Stamp {
@@ -487,31 +486,31 @@ fn movelog_and_webupdate_go_on_eqemu_only_and_say_nothing() {
             .on(social),
         )
     };
-    for feature in [Socials::project1999(), Socials::eqmac()] {
-        assert!(!feature.owns(&command(SocialCommand::MoveLog)));
-        assert!(!feature.owns(&command(SocialCommand::WebUpdate)));
-        assert!(!feature
-            .capabilities()
-            .contains(&crate::world::Capability::ServerReports));
-    }
-    let mut feature = Socials::default();
-    assert!(feature
+    let mac = Socials::eqmac();
+    assert!(!mac.owns(&command(SocialCommand::MoveLog)));
+    assert!(!mac.owns(&command(SocialCommand::WebUpdate)));
+    assert!(!mac
         .capabilities()
         .contains(&crate::world::Capability::ServerReports));
-    for (social, sent) in [
-        (SocialCommand::MoveLog, socials::titanium_move_log()),
-        (
-            SocialCommand::WebUpdate,
-            socials::titanium_web_update("Tester"),
-        ),
-    ] {
-        let social = command(social);
-        assert!(feature.owns(&social));
-        let mut world = World::new(5);
-        let outcome = testing::run(|out| feature.handle(&social, &mut world, out));
-        outcome.result.unwrap();
-        assert_eq!(outcome.sent, [sent]);
-        assert!(outcome.events.is_empty(), "no line: {:?}", outcome.events);
+    for mut feature in [Socials::default(), Socials::project1999()] {
+        assert!(feature
+            .capabilities()
+            .contains(&crate::world::Capability::ServerReports));
+        for (social, sent) in [
+            (SocialCommand::MoveLog, socials::titanium_move_log()),
+            (
+                SocialCommand::WebUpdate,
+                socials::titanium_web_update("Tester"),
+            ),
+        ] {
+            let social = command(social);
+            assert!(feature.owns(&social));
+            let mut world = World::new(5);
+            let outcome = testing::run(|out| feature.handle(&social, &mut world, out));
+            outcome.result.unwrap();
+            assert_eq!(outcome.sent, [sent]);
+            assert!(outcome.events.is_empty(), "no line: {:?}", outcome.events);
+        }
     }
     assert_eq!(socials::titanium_move_log().opcode, 0x7510);
     assert_eq!(socials::titanium_move_log().body, Vec::<u8>::new());
@@ -665,4 +664,27 @@ fn a_project1999_social_emote_drops_one_leading_space_and_echoes_nothing() {
     let long = format!(" {}", "a".repeat(600));
     let refused = testing::run(|out| feature.handle(&social(&long), &mut world, out));
     assert_eq!(refused.sent, []);
+}
+
+#[test]
+fn p99_weapon_stance_sends_the_existing_titanium_state_request() {
+    let mut feature = Socials::project1999();
+    let mut world = World::new(5);
+    *world.own_spawn = Some(7);
+    world
+        .spawns
+        .insert(testing::spawn(7, eq_network_game::world::SpawnKind::Player));
+    let command = ClientCommand::Social(Stamp::now(5).on(SocialCommand::ToggleStance {
+        stance: Stance::Sheathed,
+    }));
+    let result = testing::run(|out| feature.handle(&command, &mut world, out));
+    result.result.unwrap();
+    assert_eq!(
+        result.sent,
+        [eq_network_game::appearance::titanium_player_state(
+            7,
+            SpawnStates::WEAPON_SHEATHED,
+            true
+        )]
+    );
 }

@@ -1,9 +1,9 @@
 //! Petitions, bug reports and feedback to the server's staff
 //! ([`eq_network_game::reports`]).
 //!
-//! A person reads each of these, so a server type lists a report only after
-//! its own live check (recording checklist 6.511e and f). Today that is
-//! stock `EQEmu`'s petition, bug report and feedback, and TAKP's and
+//! A person reads each of these. Both Titanium policies offer the existing
+//! petition, bug report and feedback path; attended P99 verification remains
+//! pending. The Mac policies retain TAKP's and
 //! Quarm's petition and bug report. Stock `EQEmu` reads no feedback and
 //! drops it; it is listed there because Titanium's program sends it all
 //! the same (read R49-23), so the player's window does what the original's

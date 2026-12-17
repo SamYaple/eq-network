@@ -84,10 +84,10 @@ impl Socials {
     }
 
     /// Whether `/sheathe` and `/aggressive` are offered: the Titanium
-    /// program's (R49-6n), on stock `EQEmu` only. P99's first use is
+    /// program's (R49-6n), on both Titanium policies. P99's first use is
     /// attended (R3), and the `EQMac` program's forms are unread.
     const fn weapon_stances(&self) -> bool {
-        !self.project1999 && !self.eqmac
+        !self.eqmac
     }
 
     /// Whether `/rewind` is offered: the Titanium program's (0x469609), on
@@ -99,11 +99,11 @@ impl Socials {
     }
 
     /// Whether `/movelog` and `/webupdate` are offered: the Titanium
-    /// program's (0x46a18a, 0x465a7e), on stock `EQEmu`, which logs them
-    /// as unhandled. P99's first use is attended, and the `EQMac`
+    /// program's (0x46a18a, 0x465a7e), on both Titanium policies. Stock
+    /// `EQEmu` logs them as unhandled. P99's first use is attended, and the `EQMac`
     /// program's forms are unread.
     const fn server_reports(&self) -> bool {
-        !self.project1999 && !self.eqmac
+        !self.eqmac
     }
 
     /// `/sheathe` or `/aggressive`: the program flips the stance's bit in the

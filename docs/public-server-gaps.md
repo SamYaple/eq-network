@@ -49,7 +49,7 @@ lockfile select the networking revision used by that client.
 | Camping, posture and zone transfers | Offered | Offered | Cancellation, destination, refusal, death/bind and reconnect scenarios remain distinct. EQMac client-reported bleed-out is still withheld without complete item-HP accounting. |
 | Item/coin moves and personal banking | Offered, including cursor destruction and ordinary ground drop | Guarded item/coin moves and personal banking offered; no ground drop | Project 1999 and local-only Titanium EQEmu share the verified cursor drop checks. Received holdings remain separate from predictions, local ledgers and elapsed time. |
 | Coin splitting and banker change | Offered | Unavailable | Source-backed Titanium requests; partner balances and server outcomes need scenario evidence. |
-| Merchants, meals, trade and giving | Offered | Merchants and meals offered; exchanges unavailable | A submitted purchase or sale does not settle it. Player trade and NPC giving require separate checks. P99 still withholds the separate merchant-offer capability. |
+| Merchants, meals, trade and giving | Offered | Merchants and meals offered; exchanges unavailable | A submitted purchase or sale does not settle it. Player trade and NPC giving require separate checks. The separate P99 merchant-offer projection is offered, with attended verification pending. |
 | Casting and basic spellbook | Offered; book moving offered, deletion withheld | Casting, scribing, memorizing and forgetting offered; book edits withheld | Refusal, interruption, repeat use, item clicks and delayed replies require scenario coverage; the early Quarm admission did not test spell actions. |
 | Abilities and class tools | Includes Fishing, Forage, Pick Pockets, Begging, trap skills and Tracking; Bind Wound requires explicit self-target | Source-backed EQMac subset | The [EQMac exclusions](eqmac-abilities-parity.md) remain. Other-player bandaging and stock/reply ordering on P99 require separate proof. Class-tool eligibility and replies still govern each request. |
 | Knight abilities, disciplines, buffs and cooldowns | Implemented with documented estimates and incomplete coverage | Supported EQMac subset and received state | Wider disciplines, linked reuse, unknown denominators and ambiguous buff replacement remain distinct gaps. Unknown values do not mean zero; a local timer does not prove server reuse. |
@@ -62,8 +62,13 @@ lockfile select the networking revision used by that client.
 | Training, dialogs and inspection | Offered | Unavailable | Source-backed requests retain admission, pending-operation and received-state guards; public exchanges need their own checks. |
 | Resurrection and translocate | Offered with offer-bound consent | Unavailable | TAKP translocate is a separate policy. Bind continuation without a server-directed destination remains unverified. |
 | Who, time, ordinary socials and listing | Offered | Unavailable | Assist reply ownership, observer propagation, pacing and reconnect state still need scenario evidence. |
-| Raids, sacrifice, helm and server ticks | Withheld; the native raid-window restriction is reported below | Unavailable | An unavailable raid UI does not establish that raiding gameplay is absent. Unknown applicability stays a gap. |
+| Raids, helm and server ticks | Offered; attended verification pending | Unavailable | Native raid-window restrictions do not establish refusal of the existing Titanium requests. Sacrifice remains excluded. |
 | Local map, rendering and UI | Frontend features, independent of most gameplay policy | Same distinction | Weather, appearance, skins, scripts and local maps require client-specific coverage; a protocol capability count cannot certify their fidelity. |
+
+The [P99 feature-offer checklist](p99-feature-offers.md) records the current
+named Titanium offers and each pending attended row. Untested deployment
+behavior alone does not disable those offers; known era absences and the
+observed spellbook-deletion refusal remain distinct.
 
 The historical baseline below is preserved for provenance. Its disabled/missing
 labels and its "What remains" column are superseded wherever this snapshot or a
@@ -253,8 +258,8 @@ it adds no live combat/death evidence to this report.
 | Death / respawn | Server death and offered-bind path implemented | Disabled; richer TAKP path exists | Verify lethal hits, fall/environmental deaths, bleed-out, same-zone bind and reconnect. EQMac client-reported death is held back without complete item-HP accounting; copying TAKP policy does not solve it. |
 | Camping / posture | Offered | Disabled | Fix 3; Quarm walking remains separate. |
 | Inventory / bank / coin moves | Offered, including ordinary ground drops. P99 item serialization and cursor updates still need attended validation | Disabled; EQMac codecs/reducers exist | Quarm needs its own policy and evidence. Shared-bank actions lack desktop paths. |
-| Merchants / trade / give | Offered, some scenarios unverified | Disabled | Quotes offered by merchants are a separate missing policy on P99. Two-player trade needs distinct coverage from NPC giving. |
-| Casting / spellbook / click effects | Offered; book moving enabled | Disabled | Quarm port of casting and authoritative bar recovery; P99 spell-action landing flag remains unset. Public scenario coverage for resisted casts, interruption, clicks, scribing and memorization. |
+| Merchants / trade / give | Offered, some scenarios unverified | Disabled | The merchant-offer projection is now offered on P99; attended verification is pending. Two-player trade needs distinct coverage from NPC giving. |
+| Casting / spellbook / click effects | Offered; book moving enabled | Disabled | Quarm port of casting and authoritative bar recovery; P99 selects the existing Titanium spell-action landing flag, with attended verification pending. Public scenario coverage for resisted casts, interruption, clicks, scribing and memorization. |
 | Knight abilities | Lay on Hands and Harm Touch offered | Disabled | A submission starts an inferred 72-minute local estimate (recording checklist 6.399), separate from the received profile. P99 profile recovery and repeat use in one admission still need verification. [Classic daily reuse](https://groups.google.com/g/alt.games.everquest/c/5NdS-bggNek) [P99 player timing report](https://www.project1999.com/forums/archive/index.php/t-221620.html) |
 | Warrior disciplines | Learned Evasive and Defensive offered | No activation | Verify P99's post-use timer delivery and active-slot updates on the wire. EQEmu's `Client::UseDiscipline` sends `OP_DisciplineTimer` for a successful start with positive reuse. A missing timer stays unknown. [EQEmu discipline timer](https://github.com/EQEmu/EQEmu/blob/4aceae18b94ffaafc08e2b17bc41cd72c77f795d/zone/effects.cpp#L856-L885) |
 | Cooldowns / buffs / resource bars | Partial | Partial | Linked reuse groups, complete effective resource denominators, buff replacement ambiguity and item-effect accounting. Quarm saved gem cooldowns are already decoded from profile offset 4972 and covered by synthetic tests; public behavior still needs verification. Unknown values must remain distinguishable from zero. |
@@ -264,7 +269,7 @@ it adds no live combat/death evidence to this report.
 | Doors / ground objects | Offered | Source-backed ground pickups and receive-only door state on both TAKP/Quarm | Door interaction stays disabled pending ordinary padding/type/state review. Pickups use authoritative inventory delivery; an unanswered pickup holds only further pickups and expires locally after three seconds, a duplicate-suppression bound of ours rather than an official-client timing, and an ambiguous result keeps later waits for their full window; see [protocol evidence and live checklist](eqmac-world-objects.md). A map marker never grants an item. |
 | Groups | Disabled | Disabled; TAKP implementation exists | Invitation, refusal, roster changes, leader changes, zoning and disband checks on each. |
 | Raid group-leader removal | No policy offers it; generic EQEmu lacks the handler | No verified implementation | Remains a gap unless the specific public server proves it inapplicable. |
-| Raids | Disabled; native raid-window restriction reported below | Disabled | Quarm has raid handlers and opcodes: this is a gap, not an established Quarm restriction. |
+| Raids | Offered; attended verification pending | Disabled | Quarm has raid handlers and opcodes: this is a gap, not an established Quarm restriction. |
 | Pets | Ordinary orders offered | Disabled | Public verification of orders and charm ownership. Hold, feign, spellhold and focus are withheld on Project 1999. EQMac orders still need wire/action integration. |
 | Skill training | Source-backed; public exchange pending | Disabled | One opening per trainer ID and one unresolved practice per admission. Skills follow received updates. Point authority returns on fresh admission. |
 | Reading / tradeskills | See individual capability | See individual capability | Book and carried-combine support varies by server. |
@@ -273,8 +278,8 @@ it adds no live combat/death evidence to this report.
 | Who / time of day | Offered | Disabled | Quarm handlers/policy; do not confuse received entity state with a complete `/who` answer. |
 | AFK / anonymous / roleplay | Ordinary requests offered from Titanium source | Disabled; TAKP offers anon/roleplay | Check observer listing, server pacing and reconnect state on P99. Submitted and received state are separate. |
 | Roll / emote / assist | Ordinary commands offered from Titanium source | Disabled | Check P99 request/reply and a partner's received chat and targets. |
-| Show helm / regen ticks | Disabled | Disabled | Per-action codecs and server evidence remain open. |
-| Hiding acknowledgement | P99 reply behavior unverified | EQMac ends hiding itself | P99 needs evidence; redundant EQMac acknowledgement is not a missing action. |
+| Show helm / regen ticks | Offered; attended verification pending | Disabled | Existing Titanium paths are reused; deployed behavior remains to be checked. |
+| Hiding acknowledgement | Offered; attended verification pending | EQMac ends hiding itself | P99 uses the existing Titanium reply; redundant EQMac acknowledgement remains unnecessary. |
 | Local map/editor/help/free camera | Available independently of gameplay policy | Same | Target actions still need targeting capability. Existing local UI checks do not certify the whole public-server gameplay matrix. |
 | Art/UI completeness | Partial | Partial | Assets come from user installs; model variants, equipment tints, animations and UI coverage remain incomplete. |
 
@@ -326,11 +331,11 @@ client window does not mean the underlying group activity is impossible.
 
 | Facility | Server / reason / evidence | Treatment |
 | --- | --- | --- |
-| Native raid window | P99: documented as disabled in the server community's [key-binding reference](https://wiki.project1999.com/Key_Bindings). P99 server code is not public, so this is a reported client restriction, not a packet-level proof. Raiding as gameplay still exists. | Keep the native raid capability off; verify current policy before implementing an alternative. Do not apply this exclusion to Quarm. |
+| Native raid window | P99: documented as disabled in the server community's [key-binding reference](https://wiki.project1999.com/Key_Bindings). P99 server code is not public, so this is a reported client restriction, not a packet-level proof. Raiding as gameplay still exists. | Retain the reported native-window limitation separately. The current user policy offers existing Titanium raid requests with attended verification pending; this observation is not a packet-level refusal. Do not apply a blanket exclusion to Quarm. |
 | EQMac tutorial / return-home flags in character lists | Quarm's `CharacterSelect_Struct` has no Titanium tutorial/home fields; its current creation path does not provide Titanium tutorial entry. | Do not invent those fields or send Titanium tutorial packets. A custom Quarm facility would need separate evidence. |
 | Titanium endurance field / packets on EQMac | Quarm uses EQMac fatigue/stamina, not Titanium endurance updates; see its `PlayerProfile_Struct` and `Stamina_Struct`. | Display supported resources using their actual semantics. Missing mana maxima or fatigue handling remain client gaps. |
 | P99 spellbook deletion | Current policy records an official-client check on 2026-10-03 in which deleting did not work. This is observational evidence, not proof of a permanently absent server handler. | Keep disabled and retain this reported restriction; reverify if policy changes. Book moving is supported and is distinct. |
-| Extra acknowledgement for ended hiding on EQMac | The inspected TAKP/Quarm behavior clears hiding itself; the additional Titanium EQEmu exchange is not required. | No speculative reply. P99's uncertain acknowledgement remains in the gap list. |
+| Extra acknowledgement for ended hiding on EQMac | The inspected TAKP/Quarm behavior clears hiding itself; the additional Titanium EQEmu exchange is not required. | EQMac needs no speculative reply. P99 offers the existing Titanium acknowledgement, with attended verification pending. |
 
 Quarm's [opcode table](https://github.com/SecretsOTheP/EQMacEmu/blob/c2cd2651045ab063b236b08f3a9e83cbf10289e9/utils/patches/patch_Mac.conf#L276)
 and [`Handle_OP_Logout`](https://github.com/SecretsOTheP/EQMacEmu/blob/c2cd2651045ab063b236b08f3a9e83cbf10289e9/zone/client_packet.cpp#L6574)

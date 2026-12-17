@@ -179,18 +179,20 @@ fn replacement_or_changed_rider_position_cannot_acquire() {
 }
 
 #[test]
-fn boat_capability_remains_an_eqemu_source_scope() {
+fn boat_capability_is_offered_on_both_titanium_policies() {
     let setup = Setup::new("Tester", eq_network_game::food::AutoEat::default());
     for protocol in [
-        super::super::super::ServerProtocol::Project1999,
         super::super::super::ServerProtocol::Quarm,
         super::super::super::ServerProtocol::Takp,
     ] {
         assert!(server_type(protocol).boats(&setup).is_none());
     }
-    assert!(server_type(super::super::super::ServerProtocol::EqEmu)
-        .boats(&setup)
-        .is_some());
+    for protocol in [
+        super::super::super::ServerProtocol::EqEmu,
+        super::super::super::ServerProtocol::Project1999,
+    ] {
+        assert!(server_type(protocol).boats(&setup).is_some());
+    }
 }
 
 #[test]

@@ -626,7 +626,7 @@ fn only_a_server_type_that_opens_links_connects_from_an_offer() {
     use crate::client::ServerProtocol;
     for (protocol, opens) in [
         (ServerProtocol::EqEmu, true),
-        (ServerProtocol::Project1999, false),
+        (ServerProtocol::Project1999, true),
         (ServerProtocol::Quarm, false),
         (ServerProtocol::Takp, false),
         (ServerProtocol::EqEmuRof2, false),
