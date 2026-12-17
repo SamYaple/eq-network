@@ -972,7 +972,11 @@ fn hear_received(
             Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view)))
                 if view.open && world.is_player(view.player_id) =>
             {
-                Some(world.container.expects(view.drop_id))
+                Some(
+                    world.container.expects(view.drop_id)
+                        || (world.container.idle()
+                            && world.objects.clicked(view, world.session_id(), out.now)),
+                )
             }
             _ => None,
         };

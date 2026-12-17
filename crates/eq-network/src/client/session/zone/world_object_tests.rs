@@ -535,7 +535,7 @@ fn a_container_answer_without_an_object_click_still_closes_and_is_not_published(
 }
 
 #[test]
-fn late_item_container_answer_does_not_displace_an_explicit_station_request() {
+fn late_item_container_answer_closes_and_blocks_colliding_station_custody() {
     let (mut features, mut world) = ambiguous_item_click_fixture();
     features
         .admit(
@@ -567,8 +567,99 @@ fn late_item_container_answer_does_not_displace_an_explicit_station_request() {
     let reply =
         testing::run(|out| hear(ordinary_open_answer(), &mut features, &mut world, out, true));
     reply.result.unwrap();
+    assert_eq!(reply.sent.len(), 1);
+    assert!(!world.container.expects(72));
+    assert!(!world.container.is_open());
+    let other = eq_network_game::objects::ContainerView {
+        player_id: 7,
+        drop_id: 72,
+        open: true,
+        object_type: 17,
+        icon: 1,
+        name: "Other".into(),
+    };
     assert!(
-        world.container.expects(72),
-        "late alternate answer must not displace the explicit lease"
+        world.container.represents(&other),
+        "collision retains the blocked-stream fence"
     );
+    assert!(!reply.events.iter().any(|event| matches!(event, ClientEvent::World(WorldEvent::Objects(ObjectUpdate::Container(view))) if view.open)));
+    let item = testing::item(4000);
+    let contents = testing::run(|out| {
+        hear(
+            vec![Message::Event(WorldEvent::Inventory(
+                eq_network_game::inventory::InventoryUpdate::Set(vec![item]),
+            ))],
+            &mut features,
+            &mut world,
+            out,
+            true,
+        )
+    });
+    contents.result.unwrap();
+    assert!(world.inventory.items().keys().all(|slot| !slot.is_world()));
+    assert!(!contents
+        .events
+        .iter()
+        .any(|event| matches!(event, ClientEvent::World(WorldEvent::Inventory(_)))));
+}
+
+#[test]
+fn alternate_item_answers_reject_duplicates_expiry_and_replaced_placement() {
+    for mode in 0..3 {
+        let (mut features, mut world) = ambiguous_item_click_fixture();
+        let click = || ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+        testing::run(|out| apply_commands_now(&[click()], &mut features, &mut world, out, true))
+            .result
+            .unwrap();
+        if mode == 0 {
+            testing::run(|out| {
+                apply_commands_now(&[click()], &mut features, &mut world, out, true)
+            })
+            .result
+            .unwrap();
+        } else if mode == 2 {
+            let replacement = world.objects.entries().get(&71).unwrap().clone();
+            testing::run(|out| {
+                hear(
+                    vec![Message::Event(WorldEvent::Objects(ObjectUpdate::Spawn(
+                        replacement,
+                    )))],
+                    &mut features,
+                    &mut world,
+                    out,
+                    true,
+                )
+            })
+            .result
+            .unwrap();
+        }
+        let reply = testing::run(|out| {
+            if mode == 1 {
+                out.now += std::time::Duration::from_secs(9);
+            }
+            hear(ordinary_open_answer(), &mut features, &mut world, out, true)
+        });
+        reply.result.unwrap();
+        assert_eq!(reply.sent.len(), 1);
+        assert!(!world.container.is_open());
+    }
+}
+
+#[test]
+fn alternate_item_answer_rejects_unsupported_container_type() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    let click = ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    testing::run(|out| apply_commands_now(&[click], &mut features, &mut world, out, true))
+        .result
+        .unwrap();
+    let mut messages = ordinary_open_answer();
+    let Message::Event(WorldEvent::Objects(ObjectUpdate::Container(view))) = &mut messages[0]
+    else {
+        unreachable!()
+    };
+    view.object_type = 53;
+    let reply = testing::run(|out| hear(messages, &mut features, &mut world, out, true));
+    reply.result.unwrap();
+    assert_eq!(reply.sent.len(), 1);
+    assert!(!world.container.is_open());
 }
