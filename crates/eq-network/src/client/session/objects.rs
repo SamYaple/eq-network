@@ -40,6 +40,7 @@ const PICKUP_WINDOW: Duration = Duration::from_secs(3);
 #[derive(Debug)]
 pub(super) struct GroundObjects {
     results: PickupResults,
+    item_container_answers: bool,
 }
 
 /// Preserve the established Titanium path while `EQMac`'s separate result and
@@ -66,6 +67,10 @@ impl GroundObjects {
     )]
     pub(super) fn for_generation(generation: eq_network_game::GameDialect) -> Self {
         Self {
+            item_container_answers: match generation {
+                eq_network_game::GameDialect::Titanium => true,
+                eq_network_game::GameDialect::EqMac | eq_network_game::GameDialect::Rof2 => false,
+            },
             results: match generation {
                 eq_network_game::GameDialect::EqMac => PickupResults::SeparateCursorDelivery,
                 eq_network_game::GameDialect::Titanium => PickupResults::Existing,
@@ -345,7 +350,7 @@ impl Feature for GroundObjects {
                     .player_at()
                     .ok_or_else(|| anyhow!("player is unavailable"))?;
                 out.request(&request)?;
-                if out.wire.dialect() == eq_network_game::GameDialect::Titanium {
+                if self.item_container_answers {
                     if let Some(placement) = world.objects.placement(*drop_id) {
                         let admission = world.session_id();
                         let idle = world.container.idle();
@@ -555,6 +560,21 @@ mod tests {
             .unwrap(),
             Request::PickUp(71)
         );
+    }
+
+    #[test]
+    fn provisional_answers_are_titanium_only_and_keep_existing_pickup_waits() {
+        use eq_network_game::GameDialect;
+        let now = Instant::now();
+        for (generation, provisional, pending) in [
+            (GameDialect::Titanium, true, false),
+            (GameDialect::EqMac, false, true),
+            (GameDialect::Rof2, false, false),
+        ] {
+            let ground = GroundObjects::for_generation(generation);
+            assert_eq!(ground.item_container_answers, provisional);
+            assert_eq!(ground.results.sent(71, 7, now).is_some(), pending);
+        }
     }
 }
 
