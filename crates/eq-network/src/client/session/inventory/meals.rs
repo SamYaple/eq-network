@@ -145,12 +145,9 @@ impl Meals {
         if !known_slot(&world.inventory, slot) {
             return Ok(Some(("Wait for that item's moves to be confirmed", None)));
         }
-        let Some(meal) = world
-            .inventory
-            .items()
-            .get(&slot)
-            .and_then(|item| Meal::of_item_type(item.rules.item_type))
-        else {
+        let Some((meal, name)) = world.inventory.items().get(&slot).and_then(|item| {
+            Meal::of_item_type(item.rules.item_type).map(|meal| (meal, item.details.name.clone()))
+        }) else {
             return Ok(Some(("You cannot eat or drink that", None)));
         };
         // Servers turn down a bite past full; the official client says so
@@ -162,6 +159,13 @@ impl Meals {
             }));
         }
         self.eat(slot, meal, true, world, out)?;
+        out.log
+            .send(super::ClientEvent::World(WorldEvent::FoodAnswer(
+                eq_network_game::stamp::Admitted {
+                    session_id: world.session_id(),
+                    event: food::FoodAnswer::ManualSubmitted { meal, name },
+                },
+            )))?;
         Ok(None)
     }
 

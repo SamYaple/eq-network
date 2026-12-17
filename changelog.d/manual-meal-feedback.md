@@ -1,0 +1,1 @@
+- Report validated manual food and drink submissions with their original item names, without implying server confirmation.
