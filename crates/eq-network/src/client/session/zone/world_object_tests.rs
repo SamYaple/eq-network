@@ -836,7 +836,10 @@ fn ordinary_barrel_reopens_after_unique_open_close_and_actual_clear() {
         .unwrap();
     let reopened = testing::run(|out| hear(answer(), &mut features, &mut world, out, true));
     reopened.result.unwrap();
-    assert!(reopened.sent.is_empty());
+    assert_eq!(
+        reopened.sent,
+        [] as [eq_network_game::command::EncodedCommand; 0]
+    );
     assert!(world.container.is_open());
 }
 
