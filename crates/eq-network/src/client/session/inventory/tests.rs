@@ -3445,7 +3445,7 @@ fn refused_and_automatic_meals_do_not_emit_manual_submission() {
         let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
         outcome.result.unwrap();
         assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
-        assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+        assert!(manual_meal_submissions(&outcome.events).is_empty());
         assert!(inventory_events(&outcome.events).is_empty());
     }
     let (mut belongings, mut world) = fed(6000, 6000);
@@ -3457,7 +3457,7 @@ fn refused_and_automatic_meals_do_not_emit_manual_submission() {
         }));
         let outcome = testing::run(|out| belongings.observe(&event, &mut world, out));
         outcome.result.unwrap();
-        assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+        assert!(manual_meal_submissions(&outcome.events).is_empty());
     }
 }
 
@@ -3476,7 +3476,7 @@ fn manual_meal_feedback_requires_current_inventory_and_a_supported_send() {
         "unsupported consume must not become a submitted meal"
     );
     assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
-    assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+    assert!(manual_meal_submissions(&outcome.events).is_empty());
     assert_eq!(world.inventory.items(), &before);
     testing::run(|out| {
         belongings.observe(
@@ -3491,6 +3491,6 @@ fn manual_meal_feedback_requires_current_inventory_and_a_supported_send() {
     let outcome = testing::run(|out| belongings.handle(&command, &mut world, out));
     outcome.result.unwrap();
     assert!(outcome.sent.is_empty(), "{:?}", outcome.sent);
-    assert_eq!(manual_meal_submissions(&outcome.events), Vec::new());
+    assert!(manual_meal_submissions(&outcome.events).is_empty());
     assert_eq!(world.inventory.items(), &before);
 }
