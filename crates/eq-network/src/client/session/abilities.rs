@@ -473,13 +473,7 @@ impl Abilities {
             return Ok(());
         };
         let kneel = match out.wire.dialect() {
-            GameDialect::Titanium => {
-                world.posture.current() == Some(PostureState::Standing)
-                    && !world
-                        .body
-                        .options()
-                        .is_some_and(|options| options.posture.bandage_standing)
-            }
+            GameDialect::Titanium => world.posture.current() == Some(PostureState::Standing),
             GameDialect::EqMac | GameDialect::Rof2 => false,
         };
         if kneel {
