@@ -226,7 +226,7 @@ Thirty-one more groups hold the rest, many of them one refusal so far:
 | `GuildAnswer(Admitted<guild::GuildAnswer>)` | `Refused` | `GuildRefused` |
 | `LootAnswer(Admitted<loot::LootAnswer>)` | `Request` | `LootRequest` |
 | `TradeAnswer(Admitted<exchange::TradeAnswer>)` | `Refused` | `ExchangeRefused` |
-| `FoodAnswer(Admitted<food::FoodAnswer>)` | `Refused` | `ConsumeRefused` |
+| `FoodAnswer(Admitted<food::FoodAnswer>)` | `Refused`, `ManualSubmitted` | `ConsumeRefused`, new local submission notice |
 | `PoisoningAnswer(Admitted<poisons::PoisoningAnswer>)` | `Started`, `Interrupted`, `Refused` | `PoisonStarted`, `PoisonInterrupted`, `ApplyPoisonRefused` |
 | `BindAnswer(Admitted<binding::BindAnswer>)` | `Refused` | `BindRefused` |
 | `ChatAnswer(Admitted<chat::ChatAnswer>)` | `Refused`, `ChannelRefused` | `ChatRefused`, `ChatChannelRefused` |
@@ -1452,6 +1452,12 @@ and `FoodCommand::AutoEat`. The inventory feature offers it exactly when its exi
 `Allowances::meals` is enabled. Hosts retain the local automatic-food preference
 but post it only for an admission offering meals. Protocol and server-specific
 allowance policies remain with the existing inventory owner.
+
+A manual request that passes validation and sends successfully produces
+`FoodAnswer::ManualSubmitted { meal, name }` for the current admission.
+The name comes from the item before deduction. Treat this as local feedback
+only. The usual inventory update owns the deduction. Automatic meals do
+not produce this notice. Exhaustive matches on `FoodAnswer` need the new arm.
 
 ## Applying a poison
 
