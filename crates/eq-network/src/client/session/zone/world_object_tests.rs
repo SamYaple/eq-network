@@ -533,3 +533,42 @@ fn a_container_answer_without_an_object_click_still_closes_and_is_not_published(
         ClientEvent::World(WorldEvent::Objects(ObjectUpdate::Container(view))) if view.open)));
     assert!(!world.container.is_open());
 }
+
+#[test]
+fn late_item_container_answer_does_not_displace_an_explicit_station_request() {
+    let (mut features, mut world) = ambiguous_item_click_fixture();
+    features
+        .admit(
+            &Message::Event(WorldEvent::Objects(ObjectUpdate::Spawn(
+                eq_network_game::objects::GroundObject {
+                    drop_id: 72,
+                    model: "FORGE".into(),
+                    object_type: 17,
+                    position: eq_network_game::world::Position::default(),
+                },
+            ))),
+            &mut world,
+            Instant::now(),
+        )
+        .unwrap();
+    let pickup = ClientCommand::Item(Stamp::now(5).on(ItemCommand::PickUp { drop_id: 71 }));
+    let sent =
+        testing::run(|out| apply_commands_now(&[pickup], &mut features, &mut world, out, true));
+    sent.result.unwrap();
+    assert_eq!(sent.sent.len(), 1);
+    let open = ClientCommand::Container(
+        Stamp::now(5).on(eq_network_game::tradeskills::ContainerCommand::Open { drop_id: 72 }),
+    );
+    let sent =
+        testing::run(|out| apply_commands_now(&[open], &mut features, &mut world, out, true));
+    sent.result.unwrap();
+    assert_eq!(sent.sent.len(), 1);
+    assert!(world.container.expects(72));
+    let reply =
+        testing::run(|out| hear(ordinary_open_answer(), &mut features, &mut world, out, true));
+    reply.result.unwrap();
+    assert!(
+        world.container.expects(72),
+        "late alternate answer must not displace the explicit lease"
+    );
+}
