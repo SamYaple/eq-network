@@ -813,9 +813,10 @@ therefore changes the guild used by ordinary requests without requiring a
 relog. Another spawn's listing cannot change the player's membership; guild
 names and permission outcomes still require their own received evidence.
 
-## P99 self-bandage stock
+## P99 bandage stock
 
-A self-targeted P99 Bind Wound request can hold inventory while awaiting
+A P99 Bind Wound request on the explicitly selected self or nearby player
+can hold inventory while awaiting
 stock evidence. A terminal reply or local expiry releases that hold.
 `InventoryUpdate::BandageStockUncertain` lists possible spent slots still
 awaiting a covering update. `Inventory::bandage_stock_uncertain` includes
