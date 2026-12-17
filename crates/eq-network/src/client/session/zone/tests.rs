@@ -4098,7 +4098,7 @@ fn sacrifice_wire_offer_only_becomes_answerable_on_the_offering_protocol() {
     clippy::too_many_lines,
     reason = "one ordered receive and request fixture with its negative controls"
 )]
-fn raid_delegation_zone_delivery_preserves_server_roles_admission_and_p99_hold() {
+fn raid_delegation_zone_delivery_preserves_server_roles_and_admission_on_both_titanium_policies() {
     use super::super::feature::testing;
     use eq_network_game::raid::{
         self,
@@ -4197,25 +4197,21 @@ fn raid_delegation_zone_delivery_preserves_server_roles_admission_and_p99_hold()
             Ok(())
         });
         output.result.unwrap();
-        if protocol == crate::client::ServerProtocol::EqEmu {
-            assert_eq!(
-                output.sent,
-                [raid::delegation::request(Role::MainAssist, "Member1").unwrap()]
-            );
-            assert_eq!(
-                output
-                    .events
-                    .iter()
-                    .filter(|event| matches!(
-                        event,
-                        ClientEvent::World(WorldEvent::Raid(RaidUpdate::Delegation(_)))
-                    ))
-                    .count(),
-                1
-            );
-        } else {
-            assert_eq!(output.sent, []);
-        }
+        assert_eq!(
+            output.sent,
+            [raid::delegation::request(Role::MainAssist, "Member1").unwrap()]
+        );
+        assert_eq!(
+            output
+                .events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    ClientEvent::World(WorldEvent::Raid(RaidUpdate::Delegation(_)))
+                ))
+                .count(),
+            1
+        );
     }
 }
 /// Received Raid and entity setup for the ordinary feature-owner path.
@@ -4260,7 +4256,7 @@ fn raid_find_setup() -> Vec<Message> {
 }
 
 #[test]
-fn raid_find_pc_zone_delivery_checks_queue_identity_and_preserves_p99_hold() {
+fn raid_find_pc_zone_delivery_checks_queue_identity_on_both_titanium_policies() {
     use super::super::feature::testing;
     use eq_network_game::raid::{find_pc, RaidCommand};
     for protocol in [
@@ -4301,14 +4297,10 @@ fn raid_find_pc_zone_delivery_checks_queue_identity_and_preserves_p99_hold() {
             Ok(())
         });
         output.result.unwrap();
-        if protocol == crate::client::ServerProtocol::EqEmu {
-            assert_eq!(
-                output.sent,
-                [find_pc::request(8, find_pc::Point::from_eq_position(before)).unwrap()]
-            );
-        } else {
-            assert_eq!(output.sent, []);
-        }
+        assert_eq!(
+            output.sent,
+            [find_pc::request(8, find_pc::Point::from_eq_position(before)).unwrap()]
+        );
         assert_eq!(output.unreliable, []);
         assert_eq!(world.player.as_ref().unwrap().position, before);
         assert!(output
@@ -4374,18 +4366,14 @@ fn raid_find_pc_zone_geometry_is_received_only_in_current_admission_without_a_re
                 _ => None,
             })
             .collect();
-        if protocol == crate::client::ServerProtocol::EqEmu {
-            assert!(matches!(
-                geometries.as_slice(),
-                [Admitted {
-                    session_id: 5,
-                    event: Geometry::Path { .. }
-                }]
-            ));
-            assert_eq!(geometries[0].event, find_pc::decode(&body).unwrap());
-        } else {
-            assert_eq!(geometries, Vec::<&Admitted<Geometry>>::new());
-        }
+        assert!(matches!(
+            geometries.as_slice(),
+            [Admitted {
+                session_id: 5,
+                event: Geometry::Path { .. }
+            }]
+        ));
+        assert_eq!(geometries[0].event, find_pc::decode(&body).unwrap());
         assert_eq!(output.sent, []);
         assert_eq!(output.unreliable, []);
     }

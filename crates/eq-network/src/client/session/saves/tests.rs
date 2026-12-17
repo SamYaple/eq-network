@@ -290,13 +290,7 @@ fn only_a_bind_that_took_hold_on_the_player_counts() {
     // A catalog that doesn't know, the default, sends nothing.
     let mut world = binding(ServerProtocol::EqEmu);
     *world.sight = super::super::sight::Sight::default();
-    assert_eq!(
-        lands(&world, &landing(35, 7, 7)),
-        (
-            vec![saved(&world, zoning::save_reason::BIND_LANDED)],
-            vec![]
-        )
-    );
+    assert_eq!(lands(&world, &landing(35, 7, 7)), (vec![], vec![]));
 }
 
 #[test]
@@ -344,9 +338,15 @@ fn someone_elses_bind_saves_only_from_a_gm() {
 }
 
 #[test]
-fn the_refusal_line_shows_on_every_titanium_server_but_the_save_only_where_taken() {
+fn p99_saves_a_landed_bind_and_keeps_the_zone_refusal_without_saving() {
     let world = binding(ServerProtocol::Project1999);
-    assert_eq!(lands(&world, &landing(35, 7, 7)), (vec![], vec![]));
+    assert_eq!(
+        lands(&world, &landing(35, 7, 7)),
+        (
+            vec![saved(&world, zoning::save_reason::BIND_LANDED)],
+            vec![]
+        )
+    );
     let mut world = binding(ServerProtocol::Project1999);
     *world.zone = (110, 0);
     assert_eq!(
