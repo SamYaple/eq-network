@@ -20,6 +20,7 @@ fn a_received_interrupt_resolves_a_requested_song_stop() {
             created: now,
         }
         .on(CastCommand::Spell {
+            request_id: 1,
             gem: 2,
             spell_id: 202,
             target_id: 7,
@@ -206,20 +207,21 @@ fn a_memorized_spell_goes_out_and_holds_casting_until_answered() {
     let mut player = testing::player(7);
     player.memorized_spells[0] = Some(202);
     world.player.admit(player);
-    let cast = |gem| {
+    let cast = |gem, request_id| {
         ClientCommand::Casting(
             Stamp {
                 session_id: 5,
                 created: Instant::now(),
             }
             .on(CastCommand::Spell {
+                request_id,
                 gem,
                 spell_id: 202,
                 target_id: 7,
             }),
         )
     };
-    let outcome = testing::run(|out| casting.handle(&cast(0), &mut world, out));
+    let outcome = testing::run(|out| casting.handle(&cast(0, 1), &mut world, out));
     outcome.result.unwrap();
     assert_eq!(outcome.sent.len(), 1);
     assert!(matches!(
@@ -247,7 +249,7 @@ fn a_memorized_spell_goes_out_and_holds_casting_until_answered() {
         );
     }
     // A gem that does not hold the spell sends nothing and says why.
-    let outcome = testing::run(|out| casting.handle(&cast(1), &mut world, out));
+    let outcome = testing::run(|out| casting.handle(&cast(1, 2), &mut world, out));
     outcome.result.unwrap();
     assert!(
         outcome.sent.is_empty(),
@@ -255,14 +257,21 @@ fn a_memorized_spell_goes_out_and_holds_casting_until_answered() {
         outcome.sent
     );
     assert!(matches!(
-        outcome.events[..],
+        outcome.events.as_slice(),
         [
             ClientEvent::World(WorldEvent::CastAnswer(Admitted {
-                event: CastAnswer::Rejected { .. },
+                event: CastAnswer::Rejected { spell_id: 202, reason, .. },
                 ..
             })),
+            ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+                session_id: 5,
+                event: CastAnswer::ProducerSettled {
+                    producer: CastProducerKey::Gem { request_id: 2 },
+                    outcome: CastProducerOutcome::Refused { reason: detail },
+                },
+            })),
             ClientEvent::Diagnostic(_)
-        ]
+        ] if reason == detail
     ));
 }
 
@@ -283,6 +292,7 @@ fn titanium_refuses_a_cast_while_the_player_lies() {
             created: Instant::now(),
         }
         .on(CastCommand::Spell {
+            request_id: 1,
             gem: 0,
             spell_id: 202,
             target_id: 7,
@@ -292,18 +302,26 @@ fn titanium_refuses_a_cast_while_the_player_lies() {
     outcome.result.unwrap();
     assert!(outcome.sent.is_empty(), "sent {:?}", outcome.sent);
     assert!(matches!(
-        outcome.events[..],
+        outcome.events.as_slice(),
         [
             ClientEvent::World(WorldEvent::CastAnswer(Admitted {
                 event: CastAnswer::Rejected {
                     spell_id: 202,
                     string_id: Some(0x3099),
+                    reason,
                     ..
                 },
                 ..
             })),
+            ClientEvent::World(WorldEvent::CastAnswer(Admitted {
+                session_id: 5,
+                event: CastAnswer::ProducerSettled {
+                    producer: CastProducerKey::Gem { request_id: 1 },
+                    outcome: CastProducerOutcome::Refused { reason: detail },
+                },
+            })),
             ClientEvent::Diagnostic(_)
-        ]
+        ] if reason == detail
     ));
     assert_eq!(world.posture.current(), Some(PostureState::Lying));
     assert_eq!(casting.holds(&world, Instant::now()).len(), 0);
@@ -401,6 +419,7 @@ fn takps_wire_casts_a_gem_in_its_own_packet_and_the_spell_bar_ends_the_hold() {
             created: Instant::now(),
         }
         .on(CastCommand::Spell {
+            request_id: 1,
             gem: 0,
             spell_id: 202,
             target_id: 7,
@@ -432,6 +451,7 @@ fn rejection_preserves_request_identity_without_changing_cast_exclusion() {
             created: Instant::now(),
         }
         .on(CastCommand::Spell {
+            request_id: 1,
             gem: 0,
             spell_id: 73,
             target_id: 7,
@@ -656,6 +676,7 @@ fn confirmed_cast_blocks_spell_commands_but_allows_ducking_and_targeting() {
                 created,
             }
             .on(CastCommand::Spell {
+                request_id: 1,
                 gem: 0,
                 spell_id: 73,
                 target_id: 12,
