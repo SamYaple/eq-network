@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, time::Duration};
 /// outlasts the stock `EQEmu` ten-second bandage timer.
 pub(super) const RESULT_WINDOW: Duration = Duration::from_secs(12);
 
+/// Actor-owned stock and untagged-result custody, independent of the receiver.
 #[derive(Default)]
 pub(super) struct SelfBandage {
     attempt: Option<Attempt>,
@@ -61,8 +62,8 @@ impl SelfBandage {
         if self.attempt.is_some() {
             return Err("Wait for the previous bandage result and current stock".into());
         }
-        if **world.target != Some(actor) {
-            return Err("Target yourself to bind your wounds".into());
+        if world.target.is_none() {
+            return Err("Select yourself or a nearby player to bind wounds".into());
         }
         if world.body.stop_pending() == Some(true)
             || !matches!(

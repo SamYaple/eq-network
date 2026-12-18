@@ -53,6 +53,13 @@ struct Bandaging {
     expires: Instant,
 }
 
+struct CheckedBandage {
+    actor: u16,
+    receiver: u16,
+    target: Option<String>,
+    stock: BTreeMap<eq_network_game::inventory::InventorySlot, u32>,
+}
+
 impl Default for Abilities {
     /// Every ability listed.
     fn default() -> Self {
@@ -189,6 +196,39 @@ fn target_refusal(
         .then(|| Refusal::official("Your target is out of reach", OUT_OF_REACH, Vec::new()))
 }
 
+/// The existing ordinary bandage receiver rule. Callers own explicit-selection policy.
+fn bandage_receiver(
+    world: &World,
+    (own_id, position): (u16, Position),
+    reaches: &eq_network_game::reach::Reaches,
+) -> Result<(u16, Option<String>), Refusal> {
+    let Some(target_id) = (*world.target).filter(|id| *id != own_id) else {
+        return Ok((own_id, None));
+    };
+    let Some(target) = world
+        .spawns
+        .visible(target_id)
+        .filter(|spawn| matches!(spawn.kind, SpawnKind::Player))
+    else {
+        return Err(Refusal::official(
+            "You can bandage only a player",
+            strings::NOT_A_PLAYER,
+            Vec::new(),
+        ));
+    };
+    // The program's own reach (Titanium s8a T8, TAKP T8), 15 units,
+    // inside the server's 20 ([`bind_wound::REACH`]).
+    if !reaches.bandage.admits(position, target.position) {
+        let name = target.name.clone();
+        return Err(Refusal::official(
+            format!("{name} is too far away to bandage"),
+            reaches.too_far_to_bandage,
+            vec![name],
+        ));
+    }
+    Ok((target_id, Some(target.name.clone())))
+}
+
 impl Abilities {
     /// The abilities a server type lists.
     pub(super) fn new(listed: &'static [Ability]) -> Self {
@@ -203,7 +243,7 @@ impl Abilities {
         }
     }
 
-    /// A self-targeted bandage waits independently for its result and stock evidence.
+    /// The bandager waits independently for result and stock evidence, for either receiver.
     pub(super) fn with_self_bandage(listed: &'static [Ability]) -> Self {
         Self {
             self_bandage: Some(self_bandage::SelfBandage::default()),
@@ -353,31 +393,7 @@ impl Abilities {
                 Vec::new(),
             ));
         }
-        let Some(target_id) = (*world.target).filter(|id| *id != own_id) else {
-            return Ok((own_id, None));
-        };
-        let Some(target) = world
-            .spawns
-            .visible(target_id)
-            .filter(|spawn| matches!(spawn.kind, SpawnKind::Player))
-        else {
-            return Err(Refusal::official(
-                "You can bandage only a player",
-                strings::NOT_A_PLAYER,
-                Vec::new(),
-            ));
-        };
-        // The program's own reach (Titanium s8a T8, TAKP T8), 15 units,
-        // inside the server's 20 ([`bind_wound::REACH`]).
-        if !reaches.bandage.admits(position, target.position) {
-            let name = target.name.clone();
-            return Err(Refusal::official(
-                format!("{name} is too far away to bandage"),
-                reaches.too_far_to_bandage,
-                vec![name],
-            ));
-        }
-        Ok((target_id, Some(target.name.clone())))
+        bandage_receiver(world, (own_id, position), reaches)
     }
 
     fn use_ability(
@@ -391,8 +407,16 @@ impl Abilities {
             if let Some(state) = &self.self_bandage {
                 let checked = self
                     .usable(ability, world, GameDialect::Titanium)
-                    .and_then(|((actor, _), _)| {
-                        state.check(world, actor).map(|stock| (actor, stock))
+                    .and_then(|((actor, position), _)| {
+                        let stock = state.check(world, actor)?;
+                        let (receiver, target) =
+                            bandage_receiver(world, (actor, position), out.wire.reaches())?;
+                        Ok(CheckedBandage {
+                            actor,
+                            receiver,
+                            target,
+                            stock,
+                        })
                     })
                     .and_then(|checked| {
                         // The official client waits out the whole button
@@ -403,11 +427,16 @@ impl Abilities {
                             Ok(checked)
                         }
                     });
-                let (actor, stock) = match checked {
+                let CheckedBandage {
+                    actor,
+                    receiver,
+                    target,
+                    stock,
+                } = match checked {
                     Ok(checked) => checked,
                     Err(refusal) => return refuse(session_id, ability, refusal, out),
                 };
-                self.send(session_id, ability, Some(actor), out, now)?;
+                self.send(session_id, ability, Some(receiver), out, now)?;
                 if let Some(state) = &mut self.self_bandage {
                     state.submitted(actor, stock);
                 }
@@ -415,9 +444,12 @@ impl Abilities {
                 world.happened(Message::Event(WorldEvent::Inventory(
                     InventoryUpdate::BandageStockPending(true),
                 )));
-                return out.log.send(ClientEvent::World(WorldEvent::BindWound(
-                    BindWoundUpdate::RequestedSelf,
-                )));
+                let requested = target.map_or(BindWoundUpdate::RequestedSelf, |name| {
+                    BindWoundUpdate::Started { target: Some(name) }
+                });
+                return out
+                    .log
+                    .send(ClientEvent::World(WorldEvent::BindWound(requested)));
             }
             return match self.bandage(world, now, out.wire.reaches()) {
                 Ok((spawn_id, target)) => {
