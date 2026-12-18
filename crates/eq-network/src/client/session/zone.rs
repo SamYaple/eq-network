@@ -733,11 +733,12 @@ fn run_connected(
         let messages = if admission.kept() {
             Received::ordinary(Vec::new())
         } else {
-            read_received(
+            read_world_received(
                 server.wire(),
                 packet.opcode,
                 &packet.body,
                 server.item_rules(),
+                &world,
             )
             .sift(
                 &mut unheard,
@@ -900,6 +901,39 @@ fn read_messages(
     item_rules: eq_network_game::inventory::ItemRules,
 ) -> Vec<Message> {
     read_received(wire, opcode, body, item_rules).parts().0
+}
+
+/// Resolves Titanium's own-player anonymity receipt using this admission,
+/// before the ordinary decoder and feature owners apply and publish it.
+/// Other zero IDs keep their existing generation-specific interpretation.
+fn read_world_received(
+    wire: &dyn super::wire::Wire,
+    opcode: u16,
+    body: &[u8],
+    item_rules: eq_network_game::inventory::ItemRules,
+    world: &World,
+) -> Received {
+    let resolved = match (wire.dialect(), opcode, body) {
+        (
+            eq_network_game::GameDialect::Titanium,
+            eq_network_game::listing::APPEARANCE_OPCODE,
+            [0, 0, 21, 0, a, b, c, d],
+        ) if world.ready() => world
+            .player
+            .as_ref()
+            .filter(|player| player.spawn_id != 0 && world.own_spawn == Some(player.spawn_id))
+            .map(|player| {
+                let [lo, hi] = player.spawn_id.to_le_bytes();
+                [lo, hi, 21, 0, *a, *b, *c, *d]
+            }),
+        _ => None,
+    };
+    read_received(
+        wire,
+        opcode,
+        resolved.as_ref().map_or(body, <[u8; 8]>::as_slice),
+        item_rules,
+    )
 }
 
 fn read_received(

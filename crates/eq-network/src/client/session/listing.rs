@@ -114,13 +114,18 @@ impl Listing {
                             ..
                         })
                     ) {
-                        if self.project1999 && anonymity == Anonymity::Roleplaying {
-                            // Titanium's slash command toggles any nonzero value off
-                            // (0x472578); its options control is a different path.
-                            Anonymity::Open
-                        } else {
-                            anonymity.anonymous_toggled()
+                        if self.project1999
+                            && matches!(
+                                anonymity,
+                                Anonymity::Roleplaying | Anonymity::AnonymousRoleplaying
+                            )
+                        {
+                            return Err((
+                                "Turn off roleplay before enabling anonymity.",
+                                Some(13235),
+                            ));
                         }
+                        anonymity.anonymous_toggled()
                     } else if self.project1999 && anonymity == Anonymity::Anonymous {
                         // The Titanium slash command refuses enabling roleplay
                         // from anonymous (0x46a302).
@@ -142,7 +147,11 @@ impl Listing {
                 self.away_sent = sent.or(self.away_sent);
             }
             ListingChange::Anonymity(anonymity) => {
-                self.anonymity = Some(anonymity);
+                // P99 submission starts the pacing interval. Only the player's
+                // received listing can change the basis for the next toggle.
+                if !self.project1999 || sent.is_none() {
+                    self.anonymity = Some(anonymity);
+                }
                 self.anonymity_sent = sent.or(self.anonymity_sent);
             }
             _ => {}
@@ -533,6 +542,65 @@ mod tests {
     }
 
     #[test]
+    fn p99_listing_repeats_the_same_request_until_the_players_own_update() {
+        for (command, mode) in [
+            (ListingCommand::ToggleAnonymous, Anonymity::Anonymous),
+            (ListingCommand::ToggleRoleplay, Anonymity::Roleplaying),
+        ] {
+            let mut feature = Listing::project1999();
+            let mut world = World::new(5);
+            world.player.admit(testing::player(7));
+            *world.own_spawn = Some(7);
+            let toggle = ClientCommand::Listing(Stamp::now(5).on(command));
+            let sent = |value| Outcome::Sent(vec![listing::titanium_anonymity(7, value).unwrap()]);
+            assert_eq!(run(&mut feature, &mut world, &toggle), sent(mode));
+            assert_eq!(
+                run(&mut feature, &mut world, &toggle),
+                Outcome::Refused(None)
+            );
+            for spawn_id in [8, 7] {
+                let received = Message::Event(WorldEvent::Listing {
+                    spawn_id,
+                    change: ListingChange::Anonymity(mode),
+                });
+                testing::run(|out| feature.observe(&received, &mut world, out))
+                    .result
+                    .unwrap();
+                settle(&mut feature);
+                let next = if spawn_id == 7 { Anonymity::Open } else { mode };
+                assert_eq!(run(&mut feature, &mut world, &toggle), sent(next));
+            }
+            settle(&mut feature);
+            assert_eq!(
+                run(&mut feature, &mut world, &toggle),
+                sent(Anonymity::Open)
+            );
+        }
+    }
+
+    #[test]
+    fn p99_an_unconfirmed_anonymous_request_cannot_veto_roleplay() {
+        let mut feature = Listing::project1999();
+        let mut world = World::new(5);
+        world.player.admit(testing::player(7));
+        let anonymous = ClientCommand::Listing(Stamp::now(5).on(ListingCommand::ToggleAnonymous));
+        let roleplay = ClientCommand::Listing(Stamp::now(5).on(ListingCommand::ToggleRoleplay));
+        assert_eq!(
+            run(&mut feature, &mut world, &anonymous),
+            Outcome::Sent(vec![
+                listing::titanium_anonymity(7, Anonymity::Anonymous).unwrap()
+            ])
+        );
+        settle(&mut feature);
+        assert_eq!(
+            run(&mut feature, &mut world, &roleplay),
+            Outcome::Sent(vec![
+                listing::titanium_anonymity(7, Anonymity::Roleplaying).unwrap()
+            ])
+        );
+    }
+
+    #[test]
     fn p99_slash_toggles_follow_the_native_anonymity_transitions() {
         let mut feature = Listing::project1999();
         let mut world = World::new(5);
@@ -544,13 +612,13 @@ mod tests {
             run(&mut feature, &mut world, &roleplay),
             Outcome::Refused(Some(8873))
         );
-        feature.anonymity = Some(Anonymity::Roleplaying);
-        assert_eq!(
-            run(&mut feature, &mut world, &anonymous),
-            Outcome::Sent(vec![
-                listing::titanium_anonymity(7, Anonymity::Open).unwrap()
-            ])
-        );
+        for mode in [Anonymity::Roleplaying, Anonymity::AnonymousRoleplaying] {
+            feature.anonymity = Some(mode);
+            assert_eq!(
+                run(&mut feature, &mut world, &anonymous),
+                Outcome::Refused(Some(13235))
+            );
+        }
     }
 
     #[test]
