@@ -101,9 +101,13 @@ pub fn scrub(clip: &mut Clip, names: &[String]) -> Report {
 /// clip changes nothing they already changed, so `eq-clip rescrub` applies
 /// a new rule to old clips.
 pub fn scrub_fields(clip: &mut Clip, report: &mut Report) {
+    let scrub_titanium_fields = match clip.generation {
+        GameDialect::Titanium => true,
+        GameDialect::EqMac | GameDialect::Rof2 => false,
+    };
     for packet in &mut clip.packets {
         report.addresses += scrub_addresses(&mut packet.body);
-        if clip.generation == GameDialect::Titanium {
+        if scrub_titanium_fields {
             report.serials += scrub_item_serials(&mut packet.body);
             if packet.direction == Direction::Client
                 && matches!(
