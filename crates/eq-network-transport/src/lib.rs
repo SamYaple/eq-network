@@ -74,6 +74,12 @@ pub trait Transport {
     /// Whole seconds since the server last sent anything.
     fn last_received_seconds(&self) -> u64;
 
+    /// Exact monotonic time of the owner's last accepted receive processing.
+    /// None when this transport does not expose that clock; never a rounded estimate.
+    fn last_received_at(&self) -> Option<std::time::Instant> {
+        None
+    }
+
     /// A latched modern peer termination, before its completed application
     /// prefix has necessarily drained. Owners must stop outbound work and keep
     /// receiving that prefix; termination is not an application acknowledgement.
@@ -89,6 +95,10 @@ pub trait Transport {
 }
 
 impl Transport for modern::Session {
+    fn last_received_at(&self) -> Option<std::time::Instant> {
+        Self::last_received_at(self)
+    }
+
     fn termination(&self) -> Option<modern::SessionTermination> {
         Self::termination(self)
     }
@@ -129,6 +139,10 @@ impl Transport for modern::Session {
 }
 
 impl<T: Transport + ?Sized> Transport for Box<T> {
+    fn last_received_at(&self) -> Option<std::time::Instant> {
+        (**self).last_received_at()
+    }
+
     fn termination(&self) -> Option<modern::SessionTermination> {
         (**self).termination()
     }
@@ -173,6 +187,10 @@ impl<T: Transport + ?Sized> Transport for Box<T> {
 
 /// `EQMac` has no unreliable channel, so positions travel reliably.
 impl Transport for legacy::OldSession {
+    fn last_received_at(&self) -> Option<std::time::Instant> {
+        Self::last_received_at(self)
+    }
+
     fn send(&mut self, opcode: u16, body: &[u8]) -> anyhow::Result<()> {
         Self::send(self, opcode, body)
     }
@@ -298,5 +316,31 @@ mod tests {
         let mut recorder = Recorder::default();
         recorder.send_unreliable(0x14cb, &[]).unwrap();
         assert_eq!(recorder.0, [0x14cb]);
+    }
+
+    struct ExactClock(std::time::Instant);
+    impl Transport for ExactClock {
+        fn send(&mut self, _: u16, _: &[u8]) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn receive(&mut self) -> anyhow::Result<Option<Application>> {
+            Ok(None)
+        }
+        fn close(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn last_received_seconds(&self) -> u64 {
+            42
+        }
+        fn last_received_at(&self) -> Option<std::time::Instant> {
+            Some(self.0)
+        }
+    }
+    #[test]
+    fn boxed_transport_forwards_exact_receive_clock_and_unknown_stays_unknown() {
+        let exact = std::time::Instant::now();
+        let boxed: Box<dyn Transport> = Box::new(ExactClock(exact));
+        assert_eq!(boxed.last_received_at(), Some(exact));
+        assert_eq!(Recorder::default().last_received_at(), None);
     }
 }

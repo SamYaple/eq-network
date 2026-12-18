@@ -122,6 +122,13 @@ impl OldSession {
         })
     }
 
+    /// Exact monotonic time of this owner's last accepted receive processing.
+    /// Initially the existing construction baseline; not proof of an incoming datagram.
+    #[must_use]
+    pub const fn last_received_at(&self) -> Option<Instant> {
+        Some(self.last_receive)
+    }
+
     /// Return whole seconds since the last valid server datagram.
     #[must_use]
     pub fn last_received_seconds(&self) -> u64 {
@@ -823,5 +830,15 @@ mod tests {
         let deadline = Instant::now() + Duration::from_millis(30);
         assert!(session.receive_until(deadline).unwrap().is_none());
         assert!(Instant::now() >= deadline);
+    }
+
+    #[test]
+    fn legacy_exposes_its_existing_owner_clock_without_rounding() {
+        let (mut connection, _peer) = session();
+        let exact = Instant::now()
+            .checked_sub(Duration::from_millis(1234))
+            .unwrap();
+        connection.last_receive = exact;
+        assert_eq!(crate::Transport::last_received_at(&connection), Some(exact));
     }
 }

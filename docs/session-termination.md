@@ -74,3 +74,32 @@ does not establish execution or live P99 compatibility. Public P99 loss/refusal
 scenarios and additional control layouts remain unverified. No further world
 refusal opcode, session-resume sender, private movement/history/system packet or
 creation-policy change is enabled by this work.
+
+
+## Optional live receive clock
+
+`Client::with_transport_freshness` registers an `Arc<dyn Fn(TransportFreshness) + Send + Sync>`
+observer. Existing run methods and the fallible `ClientEvent` handler are unchanged.
+The synchronous observer must be cheap, nonblocking and never panic; only replace
+a latest value in a worker-bound cell. It receives no gameplay events or logs.
+
+`eq_network::client::TransportFreshness` carries `run_id` and `clock`:
+`ReceiveClock::Unavailable` or `Active { session_id, received_at: Instant }`.
+The timestamp is the real transport owner's last accepted receive processing,
+including transport-only traffic, not kernel arrival, a rounded age or server
+acceptance of an application command. Modern and legacy retain their existing,
+different receive validation semantics. Unknown transports default to no clock;
+boxed transports forward the exact optional timestamp.
+
+Only a usable admitted zone exposes a live clock. It retires on a pending transfer,
+termination, cancellation and every ordinary zone-owner exit, including event-handler
+failure, without calling the failed handler again. Transfer rejection can restore
+the same live owner timestamp without a new receive. Recording-only admission stays
+unavailable. Notifications follow actual clock/ownership changes, not a timer; no
+traffic means no invented refresh. Existing timeouts and status cadence are unchanged.
+
+This is in-process monotonic data, with no new serialized event tag. A consumer must
+match the current run/admission and live worker, and read its latest cell outside
+the gameplay FIFO. Worker completion/unwind must clear or suppress that cell even
+if the observer itself panics; the SDK does not invoke observers while unwinding.
+An idle or stalled owner cannot prove wire silence from unprocessed traffic.
