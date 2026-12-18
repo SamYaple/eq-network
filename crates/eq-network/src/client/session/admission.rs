@@ -264,13 +264,10 @@ impl Admission for TitaniumAdmission {
                     .context("spawn ID exceeds Titanium position field")?;
                 world.body.own(id);
                 *world.own_spawn.write(&OWNER) = Some(id);
-                // Reuse the established kind mapping without making an additional
-                // parser failure a reason to fail an otherwise valid admission.
-                world.own_actor.stage_own_actor(
-                    crate::world::titanium_spawns(&packet.body)
-                        .ok()
-                        .and_then(|mut spawns| spawns.pop()),
-                );
+                // The own record uses the same kind byte as titanium_spawns.
+                if packet.body[83] == 0 {
+                    world.spawns.own_player(id);
+                }
                 self.spawn = Some(packet.body.clone());
             }
             DESCRIPTION_OPCODE => {

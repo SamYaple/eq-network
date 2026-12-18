@@ -16,7 +16,7 @@ use super::{
     actions::Resource,
     character::PlayerRecord,
     control::OwnControl,
-    entities::{OwnActor, Spawns},
+    entities::Spawns,
     exchange::Exchanging,
     inventory::{Carried, Ledger},
     lifecycle::ZoneLifecycle,
@@ -380,8 +380,6 @@ pub(in crate::client) struct World {
     pub(in crate::client) packets: Owned<u64, super::zone::Owner>,
     /// The zone's spawns, which only the entities feature changes.
     pub(super) spawns: Owned<Spawns, super::entities::Owner>,
-    /// The handshake's actual own actor, retired by replacement or removal.
-    pub(super) own_actor: Owned<OwnActor, super::entities::Owner>,
     /// Own Titanium buff observations used to evaluate observer visibility.
     pub(super) sight: Owned<super::sight::Sight, super::entities::Owner>,
     /// The give or trade window asked for or open, which only the exchange
@@ -470,7 +468,6 @@ impl World {
             time_type: Owned::new(1),
             packets: Owned::new(0),
             spawns: Owned::new(Spawns::default()),
-            own_actor: Owned::new(OwnActor::default()),
             lifts: Owned::new(eq_network_game::doors::titanium::Lifts::default()),
             carriers: Owned::new(eq_network_game::movement::Carriers::default()),
             sight: Owned::new(super::sight::Sight::default()),

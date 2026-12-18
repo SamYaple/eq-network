@@ -17,9 +17,6 @@ use eq_network_game::{
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-mod own_actor;
-pub(super) use own_actor::OwnActor;
-
 /// What lets this feature, and no other, write its part of the shared world.
 pub(super) struct Owner(());
 
@@ -40,9 +37,20 @@ const MOST_SPAWNS: usize = 65_535;
 /// The zone's spawns, by spawn ID. Other features read it; only the entities
 /// feature changes it.
 #[derive(Debug, Default)]
-pub(super) struct Spawns(BTreeMap<u16, SpawnState>);
+pub(super) struct Spawns(BTreeMap<u16, SpawnState>, Option<u16>);
+
+impl super::feature::Owned<Spawns, Owner> {
+    // The validated Titanium entry record is separate from the public spawn list.
+    pub(super) fn own_player(&mut self, id: u16) {
+        self.write(&OWNER).1 = Some(id);
+    }
+}
 
 impl Spawns {
+    pub(super) fn is_own_player(&self, id: u16) -> bool {
+        self.1 == Some(id)
+    }
+
     pub(super) fn get(&self, id: u16) -> Option<&SpawnState> {
         self.0.get(&id)
     }
@@ -86,13 +94,24 @@ impl Spawns {
         match event {
             WorldEvent::Spawns(spawns) => {
                 for spawn in spawns {
+                    if self.is_own_player(spawn.spawn_id) {
+                        self.1 = None;
+                    }
                     self.0.insert(spawn.spawn_id, spawn.clone());
                 }
             }
             WorldEvent::Despawn(id) => {
+                if self.is_own_player(*id) {
+                    self.1 = None;
+                }
                 self.0.remove(id);
             }
-            WorldEvent::Death(death) => self.mark_corpse(death.spawn_id, own_spawn),
+            WorldEvent::Death(death) => {
+                if self.1.map(u32::from) == Some(death.spawn_id) {
+                    self.1 = None;
+                }
+                self.mark_corpse(death.spawn_id, own_spawn);
+            }
             WorldEvent::Visibility { spawn_id, state } => {
                 if let Some(spawn) = self.0.get_mut(spawn_id) {
                     state.apply(spawn);
@@ -323,8 +342,6 @@ impl Feature for Entities {
         let Message::Event(event) = message else {
             return Ok(());
         };
-        let own_death = world.owns_death(event);
-        world.own_actor.write(&OWNER).observe(event, own_death);
         // Before admission there is no log; the charm is ignored all the same.
         if self.ignored_charm(event, world).is_none() {
             world.spawns.write(&OWNER).apply(event, *world.own_spawn);
@@ -433,10 +450,6 @@ impl Feature for Entities {
         }
     }
 
-    fn connection_ended(&mut self, world: &mut World) {
-        world.own_actor.write(&OWNER).retire();
-    }
-
     /// Keeps the table current; a corpse keeps its spawn ID.
     #[expect(
         clippy::match_same_arms,
@@ -451,8 +464,6 @@ impl Feature for Entities {
         let Message::Event(event) = message else {
             return Ok(());
         };
-        let own_death = world.owns_death(event);
-        world.own_actor.write(&OWNER).observe(event, own_death);
         if let Some(race) = self.ignored_charm(event, world) {
             out.log.diagnostic(format!(
                 "Ignored a charm of a race-{race} spawn, as the program does (0x453d7b)"

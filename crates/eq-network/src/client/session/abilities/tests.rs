@@ -776,15 +776,7 @@ fn received_zero_hider() -> World {
     player.titanium_profile_type = Some(0);
     player.skills = Some(vec![0; 100]);
     *world.admitted = Some(Instant::now());
-    let mut body = vec![0; 385];
-    body[7..13].copy_from_slice(b"Tester");
-    body[340..344].copy_from_slice(&7_u32.to_le_bytes());
-    world.own_actor.stage_own_actor(
-        eq_network_game::world::titanium_spawns(&body)
-            .unwrap()
-            .pop(),
-    );
-    assert_eq!(world.own_actor_kind(), Some(SpawnKind::Player));
+    world.spawns.own_player(7);
     world
 }
 

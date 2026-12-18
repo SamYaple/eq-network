@@ -268,12 +268,12 @@ impl Abilities {
         let skills = player.skills.as_deref().unwrap_or_default();
         let known = match dialect {
             GameDialect::Titanium => {
-                ability.known(skills, player.race)
-                    || (ability == Ability::Hide
-                        && eq_network_game::abilities::titanium_untrained_hide(
-                            player,
-                            world.own_actor_kind(),
-                        ))
+                // Titanium 0x41b116..0x41b14c reads the raw skill directly for
+                // an NPC or alternative profile, before the racial check.
+                let raw_only = ability == Ability::Hide
+                    && (player.titanium_profile_type != Some(0)
+                        || !world.spawns.is_own_player(player.spawn_id));
+                ability.known(skills, player.race) && (!raw_only || skills.get(29) != Some(&0))
             }
             // Titanium's, inferred for RoF2 (6.489).
             GameDialect::Rof2 => ability.known(skills, player.race),

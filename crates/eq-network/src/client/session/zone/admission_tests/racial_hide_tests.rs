@@ -215,7 +215,7 @@ fn racial_hide_post_admission_replacement_cannot_borrow_current_map_kind() {
 }
 
 #[test]
-fn racial_hide_keeps_profile_class_race_and_name_prerequisites_separate() {
+fn racial_hide_uses_the_active_profile_and_base_race_independently_of_class() {
     for profile_type in [1_u32, 3, u32::MAX] {
         let mut script = script(11, 0, 0);
         script.incoming[0].body[12852..12856].copy_from_slice(&profile_type.to_le_bytes());
@@ -226,17 +226,12 @@ fn racial_hide_keeps_profile_class_race_and_name_prerequisites_separate() {
         let (script, events) = run_hide(script(race, 0, 0), ServerProtocol::EqEmu, SendAt::Ready);
         assert_hide(&script, &events, false);
     }
-    for class in [0_u32, 17] {
+    for class in [1_u32, 4, 9, 16] {
         let mut script = script(11, 0, 0);
         script.incoming[0].body[12..16].copy_from_slice(&class.to_le_bytes());
         let (script, events) = run_hide(script, ServerProtocol::EqEmu, SendAt::Ready);
-        assert_hide(&script, &events, false);
+        assert_hide(&script, &events, true);
     }
-    let mut script = script(11, 0, 0);
-    script.incoming[0].body[12940..13004].fill(0);
-    script.incoming[0].body[12940..12945].copy_from_slice(b"Other");
-    let (script, events) = run_hide(script, ServerProtocol::EqEmu, SendAt::Ready);
-    assert_hide(&script, &events, false);
 }
 
 #[test]
