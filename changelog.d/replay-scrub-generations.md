@@ -1,0 +1,1 @@
+- Require each new client generation to specify whether replay clips use the Titanium item and save fields.
