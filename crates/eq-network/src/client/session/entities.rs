@@ -78,7 +78,14 @@ impl Spawns {
     }
 
     /// Converts a seen spawn other than our own to a corpse and clears its pet owner.
+    fn forget_own_player(&mut self, id: u32) {
+        if self.1.map(u32::from) == Some(id) {
+            self.1 = None;
+        }
+    }
+
     fn mark_corpse(&mut self, spawn_id: u32, own_spawn: Option<u16>) {
+        self.forget_own_player(spawn_id);
         if let Some(spawn) = u16::try_from(spawn_id)
             .ok()
             .filter(|id| Some(*id) != own_spawn)
@@ -94,24 +101,15 @@ impl Spawns {
         match event {
             WorldEvent::Spawns(spawns) => {
                 for spawn in spawns {
-                    if self.is_own_player(spawn.spawn_id) {
-                        self.1 = None;
-                    }
+                    self.forget_own_player(u32::from(spawn.spawn_id));
                     self.0.insert(spawn.spawn_id, spawn.clone());
                 }
             }
             WorldEvent::Despawn(id) => {
-                if self.is_own_player(*id) {
-                    self.1 = None;
-                }
+                self.forget_own_player(u32::from(*id));
                 self.0.remove(id);
             }
-            WorldEvent::Death(death) => {
-                if self.1.map(u32::from) == Some(death.spawn_id) {
-                    self.1 = None;
-                }
-                self.mark_corpse(death.spawn_id, own_spawn);
-            }
+            WorldEvent::Death(death) => self.mark_corpse(death.spawn_id, own_spawn),
             WorldEvent::Visibility { spawn_id, state } => {
                 if let Some(spawn) = self.0.get_mut(spawn_id) {
                     state.apply(spawn);
