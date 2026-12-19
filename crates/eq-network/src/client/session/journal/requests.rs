@@ -24,8 +24,8 @@
 //! A host may take or cancel a task from a click, a social, a hotbutton or
 //! a script, since a script may do whatever the player can; the checks
 //! above hold whatever sends it.
-//! Declining sends nothing, since `EQEmu` ignores an acceptance of task 0;
-//! whether the program sends one is unread (R49-38), so this is inferred.
+//! Titanium declines with task zero. This session closes the matching
+//! offer locally because `EQEmu` ignores that response.
 //! A history request and `/tasktimers` are paced by this library's own
 //! floor (inferred); `EQEmu` rate-limits `/tasktimers` itself.
 
@@ -53,7 +53,7 @@ pub(super) const PACE: Duration = Duration::from_secs(1);
 #[derive(Debug, Default)]
 pub(super) struct Requests {
     /// The last offer heard in this admission, until it is answered.
-    pub(super) offer: Option<TaskOffers>,
+    pub(super) offer: Option<(u64, TaskOffers)>,
     /// The slots a cancel was sent for, until the server's removal.
     pub(super) cancelling: HashSet<TaskSlot>,
     history_sent: Option<Instant>,
@@ -83,12 +83,12 @@ impl Requests {
             return Ok(());
         };
         match stamped.command {
-            TaskCommand::Accept { task_id, .. } => self.accept(task_id, entries, world, out),
-            TaskCommand::DeclineAll => {
-                if self.offer.take().is_none() {
-                    return Err(Refused::because("No task is offered.").into());
-                }
-                Ok(())
+            TaskCommand::Accept {
+                generation,
+                task_id,
+            } => self.answer(generation, Some(task_id), entries, world, out),
+            TaskCommand::DeclineAll { generation } => {
+                self.answer(generation, None, entries, world, out)
             }
             TaskCommand::Cancel { at, .. } => {
                 if at.slot >= at.kind.slots() {
@@ -127,15 +127,23 @@ impl Requests {
         }
     }
 
-    fn accept(
+    fn answer(
         &mut self,
-        task_id: u32,
+        generation: u64,
+        task_id: Option<u32>,
         entries: &HashMap<TaskSlot, Entry>,
         world: &World,
         out: &mut Out<'_, '_>,
     ) -> Handled {
-        let Some(offer) = &self.offer else {
+        let Some((current, offer)) = &self.offer else {
             return Err(Refused::because("No task is offered.").into());
+        };
+        if *current != generation {
+            return Err(Refused::because("That offer has been replaced.").into());
+        }
+        let Some(task_id) = task_id else {
+            self.offer = None;
+            return Ok(());
         };
         if task_id == 0 || !offer.tasks.iter().any(|task| task.task_id == task_id) {
             return Err(Refused::because("That task isn't offered.").into());
