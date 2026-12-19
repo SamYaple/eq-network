@@ -88,11 +88,11 @@ pub const TITANIUM: Reaches = Reaches {
     // Unread (checklist 6.312): no reach of the client's own.
     merchants: None,
     containers: None,
-    // The session currently counts height and includes the boundary.
+    // Bind Wound checks horizontal distance strictly under 15.
     bandage: Reach {
         distance: 15.0,
-        flat: false,
-        inclusive: true,
+        flat: true,
+        inclusive: false,
     },
     too_far_to_bandage: crate::bind_wound::strings::TOO_FAR,
     // Begging and Pick Pockets take 0x439d16(you, target, 0), which calls
@@ -171,8 +171,9 @@ mod tests {
         // TAKP's ground items are reached under 20, not at it.
         assert!(!EQMAC.objects.admits(here, at(20.0, 0.0)));
         assert!(TITANIUM.objects.admits(here, at(20.0, 0.0)));
-        // Bandaging reaches 15 on both.
-        assert!(TITANIUM.bandage.admits(here, at(15.0, 0.0)));
+        // Bandaging uses horizontal distance strictly under 15.
+        assert!(TITANIUM.bandage.admits(here, at(14.9, -100.0)));
+        assert!(!TITANIUM.bandage.admits(here, at(15.0, 0.0)));
         assert!(!EQMAC.bandage.admits(here, at(15.0, 0.0)));
         assert!(!TITANIUM.bandage.admits(here, at(15.1, 0.0)));
         assert!(!EQMAC.objects.admits(here, at(f32::NAN, 0.0)));
