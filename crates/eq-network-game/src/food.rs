@@ -243,8 +243,8 @@ pub fn eqmac_consume(slot: InventorySlot, meal: Meal, by_hand: bool) -> Result<E
 /// to eat and drink automatically never does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FoodCommand {
-    /// Eat or drink the item in a slot by hand. The session eats and drinks
-    /// on its own when the player turns hungry or thirsty.
+    /// Eat or drink an item by hand from a top-level inventory slot.
+    /// Move an item out of its bag before consuming it.
     Consume {
         /// The item's slot.
         slot: crate::inventory::InventorySlot,

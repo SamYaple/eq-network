@@ -1125,7 +1125,16 @@ fn a_bite_by_hand_counts_and_a_full_player_is_told_so() {
     assert_eq!(refusals(&outcome.events), ["You are too full to eat more"]);
     let outcome = testing::run(|out| belongings.handle(&eat(24), &mut world, out));
     assert_eq!(refusals(&outcome.events), ["You cannot eat or drink that"]);
-    let drink = InventorySlot(23).child(0).unwrap();
+    let bagged = InventorySlot(23).child(0).unwrap();
+    let outcome = testing::run(|out| belongings.handle(&eat(bagged.0), &mut world, out));
+    outcome.result.unwrap();
+    assert_eq!(outcome.sent, []);
+    assert_eq!(refusals(&outcome.events), ["You cannot eat or drink that"]);
+    assert!(world.inventory.items().contains_key(&bagged));
+    let drink = InventorySlot(29);
+    let mut loose = item(drink.0);
+    loose.rules.item_type = 15;
+    world.inventory.0.apply(InventoryUpdate::Set(vec![loose]));
     let outcome = testing::run(|out| belongings.handle(&eat(drink.0), &mut world, out));
     outcome.result.unwrap();
     assert_eq!(outcome.sent, [consume(drink, Meal::Drink, true)]);
@@ -3420,12 +3429,13 @@ fn manual_meal_submissions(events: &[ClientEvent]) -> Vec<(u64, serde_json::Valu
 #[test]
 fn manual_meal_submission_captures_the_sent_item_before_deduction() {
     use eq_network_game::food::{consume, Meal};
-    for (slot, meal, label) in [
-        (InventorySlot(22), Meal::Food, "Apple"),
-        (InventorySlot(23).child(0).unwrap(), Meal::Drink, "Water"),
+    for (slot, meal, kind, label) in [
+        (InventorySlot(22), Meal::Food, 14, "Apple"),
+        (InventorySlot(29), Meal::Drink, 15, "Water"),
     ] {
         let (mut belongings, mut world) = fed(4000, 4000);
-        let mut named = world.inventory.items()[&slot].clone();
+        let mut named = item(slot.0);
+        named.rules.item_type = kind;
         named.details.name = label.into();
         world.inventory.0.apply(InventoryUpdate::Set(vec![named]));
         let command = ClientCommand::Food(Stamp::now(5).on(FoodCommand::Consume { slot }));
