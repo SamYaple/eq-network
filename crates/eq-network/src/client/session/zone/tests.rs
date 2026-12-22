@@ -1431,6 +1431,7 @@ pub(super) fn zone_commands() -> Vec<ClientCommand> {
                 vertical_speed: None,
                 history: None,
                 asked: true,
+                deflected: false,
             })),
         ),
         ClientCommand::Step(
