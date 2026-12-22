@@ -41,6 +41,18 @@ fn denial_preserves_signed_codes_and_validates_character_before_reporting() {
             .contains(&format!("server code {code}")));
         assert!(reply(&read(&body), "Other", &pending, (7, 0), 0.0).is_err());
     }
+    // `EQEmu`'s SendZoneError names the zone asked for, without an instance or
+    // a place, and only its code refuses.
+    body[84..88].copy_from_slice(&(-7_i32).to_le_bytes());
+    body[68..80].fill(0);
+    let named = ZoneOffer {
+        instance_id: 34,
+        ..pending.clone()
+    };
+    assert_eq!(
+        reply(&read(&body), "Example", &named, (7, 5), 0.0).unwrap(),
+        ZoneReply::Denied(ZoneRejection::Server(-7))
+    );
     body[84..88].copy_from_slice(&1_i32.to_le_bytes());
     assert_eq!(
         reply(&read(&body), "Example", &pending, (7, 0), 0.0).unwrap(),
@@ -74,6 +86,72 @@ fn same_zone_offer_is_local_but_bind_and_instance_changes_require_transfer() {
     assert!(offer.local_position((0, 3)).is_none());
 }
 
+/// `EQEmu` picks a public instance for a request that names none.
+#[test]
+fn an_approval_stands_wherever_it_leads_but_to_the_current_zone() {
+    let answer = |zone_id, instance_id| ZoneAnswer {
+        character: "Example".into(),
+        zone_id,
+        instance_id,
+        position: Some((1.0, 2.0, 3.0)),
+        success: 1,
+    };
+    let ask = |zone_id, instance_id| ZoneOffer {
+        zone_id,
+        instance_id,
+        position: Position::default(),
+        reason: 0,
+        to_bind: false,
+        solicited: false,
+    };
+    let rewind = ZoneReply::Rewind(Position {
+        x: 1.0,
+        y: 2.0,
+        z: 3.0,
+        heading: 64.0,
+    });
+    // What was asked for, what was answered, the zone the player is in, and
+    // whether the player leaves it.
+    for (asked, answered, current, leaves) in [
+        ((42, 0), (42, 0), (7, 0), true),
+        ((42, 0), (42, 34), (7, 0), true),
+        ((42, 34), (42, 34), (7, 0), true),
+        ((42, 34), (42, 35), (7, 0), true),
+        ((42, 34), (42, 0), (7, 0), true),
+        ((42, 0), (43, 0), (7, 0), true),
+        // Out of an instance, a cancel names the zone with it or without.
+        ((42, 0), (7, 5), (7, 5), false),
+        ((42, 0), (7, 0), (7, 5), false),
+        ((42, 0), (7, 6), (7, 5), true),
+        // `EQEmu` cancels every crossing to the zone the player is in, which
+        // an instance does not hide.
+        ((7, 0), (7, 5), (7, 5), false),
+        ((7, 0), (7, 0), (7, 5), false),
+        // From one instance of a zone to another.
+        ((7, 6), (7, 6), (7, 5), true),
+        ((7, 6), (7, 5), (7, 5), false),
+    ] {
+        let (zone_id, instance_id) = answered;
+        let read = reply(
+            &answer(zone_id, instance_id),
+            "Example",
+            &ask(asked.0, asked.1),
+            current,
+            64.0,
+        );
+        let expected = if leaves {
+            ZoneReply::Approved
+        } else {
+            rewind.clone()
+        };
+        assert_eq!(
+            read.unwrap(),
+            expected,
+            "{asked:?} {answered:?} in {current:?}"
+        );
+    }
+}
+
 #[test]
 fn current_zone_success_is_a_rewind_not_a_handoff() {
     let pending = ZoneOffer {
@@ -100,7 +178,10 @@ fn current_zone_success_is_a_rewind_not_a_handoff() {
         })
     );
     assert!(reply(&answer, "Other", &pending, (7, 0), 64.0).is_err());
-    assert!(reply(&answer, "Example", &pending, (8, 0), 64.0).is_err());
+    assert_eq!(
+        reply(&answer, "Example", &pending, (8, 0), 64.0).unwrap(),
+        ZoneReply::Approved
+    );
     let bind = ZoneOffer {
         zone_id: 0,
         to_bind: true,
@@ -141,7 +222,6 @@ fn a_same_zone_evacuation_zones_back_in_through_world() {
         reply(&answer, "Example", &pending, (7, 0), 64.0).unwrap(),
         ZoneReply::Approved
     );
-    assert!(reply(&answer, "Example", &pending, (8, 0), 64.0).is_err());
 }
 #[test]
 fn server_offers_preserve_axes_reason_and_instance() {
@@ -162,12 +242,10 @@ fn server_offers_preserve_axes_reason_and_instance() {
     let mut response = response.body;
     assert_eq!(&response[68..72], &(-2f32).to_le_bytes());
     let read = |body: &[u8]| ZoneAnswer::titanium(body).unwrap();
-    assert!(!approved(&read(&response), "Example", &request).unwrap());
+    assert!(!approved(&read(&response), "Example").unwrap());
     response[84..].copy_from_slice(&1i32.to_le_bytes());
-    assert!(approved(&read(&response), "Example", &request).unwrap());
-    assert!(approved(&read(&response), "Other", &request).is_err());
-    response[64] = 10;
-    assert!(approved(&read(&response), "Example", &request).is_err());
+    assert!(approved(&read(&response), "Example").unwrap());
+    assert!(approved(&read(&response), "Other").is_err());
     body[20..].fill(0);
     let bind = offer(0x385e, &body).unwrap();
     assert_eq!(
