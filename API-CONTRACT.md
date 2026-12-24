@@ -317,6 +317,7 @@ host when the state of a kind changes:
 | `Bandage` | 12 s | 10 s more | settles the bandage until then |
 | `Poison` | 10 s | 10 s more | settles the poison until then |
 | `Ask` (beg, pick pocket) | 10 s | when the skill's own timer allows, answered or not | settles the attempt for 10 s more |
+| `GroupJoin` (accept an invitation) | 10 s | at once | still puts the player in the group |
 
 The session never sends a request again by itself. Giving one up rests on the
 server's stream being reliable and ordered: once the server has acknowledged a
@@ -346,6 +347,10 @@ or late are kept back from other practices, and the balances shown stay as they 
 The limit on `Ask` is a deliberate departure: the Titanium program holds
 spells, items and more until the answer comes, however long that takes. What the
 session holds before the limit is unchanged.
+
+So is the limit on `GroupJoin`. After a join that came to nothing, the Titanium
+program seems to refuse other invitations until the server reports a change in the
+player's group. A limited search found no time limit in it.
 
 Use `Instant` for elapsed time and command age, wall time for log records.
 Transport/event callbacks must return promptly. Ordered inventory and lifecycle
