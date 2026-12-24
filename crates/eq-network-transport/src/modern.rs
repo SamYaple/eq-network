@@ -1,6 +1,6 @@
 use crate::inbox::{Arrival, Inbox, Waker};
 use crate::socket::{read, timed_out};
-use crate::{clock, combined};
+use crate::{clock, combined, crc};
 use anyhow::{bail, ensure, Result};
 use std::{
     cell::Cell,
@@ -503,7 +503,7 @@ impl Session {
         }
         // One hash runs along the record, so that a long unreadable one is
         // not read again for every size tried.
-        let mut hash = keyed(self.crc_seed);
+        let mut hash = crc::keyed(self.crc_seed);
         for (end, byte) in record.iter().enumerate() {
             let size = end + self.crc_bytes;
             if size >= record.len() {
@@ -544,7 +544,7 @@ impl Session {
         } else {
             packet.extend_from_slice(body);
         }
-        let crc = checksum(self.crc_seed, &packet).to_be_bytes();
+        let crc = crc::soe_crc32(&packet, self.crc_seed).to_be_bytes();
         packet.extend_from_slice(&crc[4 - self.crc_bytes..]);
         packet
     }
@@ -611,7 +611,7 @@ impl Session {
         } else {
             packet.extend(rest);
         }
-        let crc = checksum(self.crc_seed, &packet).to_be_bytes();
+        let crc = crc::soe_crc32(&packet, self.crc_seed).to_be_bytes();
         packet.extend_from_slice(&crc[4 - self.crc_bytes..]);
         ensure!(
             packet.len() <= self.max_datagram,
@@ -773,7 +773,7 @@ impl Session {
         let Some(end) = datagram.len().checked_sub(self.crc_bytes) else {
             return false;
         };
-        let expected = checksum(self.crc_seed, &datagram[..end]).to_be_bytes();
+        let expected = crc::soe_crc32(&datagram[..end], self.crc_seed).to_be_bytes();
         end >= 2 && datagram[end..] == expected[4 - self.crc_bytes..]
     }
 
@@ -1113,17 +1113,6 @@ impl Drop for Session {
 
 fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes(b.try_into().unwrap())
-}
-/// A session's CRC, before the packet it is of.
-fn keyed(seed: u32) -> crc32fast::Hasher {
-    let mut hash = crc32fast::Hasher::new();
-    hash.update(&seed.to_le_bytes());
-    hash
-}
-fn checksum(seed: u32, packet: &[u8]) -> u32 {
-    let mut hash = keyed(seed);
-    hash.update(packet);
-    hash.finalize()
 }
 
 #[cfg(test)]

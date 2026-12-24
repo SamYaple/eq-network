@@ -77,13 +77,13 @@ impl Spawns {
         self.0.insert(spawn.spawn_id, spawn);
     }
 
-    /// Converts a seen spawn other than our own to a corpse and clears its pet owner.
     fn forget_own_player(&mut self, id: u32) {
         if self.1.map(u32::from) == Some(id) {
             self.1 = None;
         }
     }
 
+    /// Converts a seen spawn other than our own to a corpse and clears its pet owner.
     fn mark_corpse(&mut self, spawn_id: u32, own_spawn: Option<u16>) {
         self.forget_own_player(spawn_id);
         if let Some(spawn) = u16::try_from(spawn_id)
@@ -238,10 +238,6 @@ impl Entities {
         }
     }
 
-    /// Names the player in the notices `EQMac`'s server sends them alone
-    /// without naming anyone: a cast interruption (TAKP
-    /// `Mob::InterruptSpell`) and a buff's fade
-    /// (`Client::MakeBuffFadePacket`).
     /// The race of a charm's pet when the program ignores that charm: the
     /// Titanium program's `OP_Charm` handler does nothing for the races in
     /// [`CHARM_IGNORED_RACES`] (read R49-22a). `EQMac`'s and `RoF2`'s are
@@ -260,6 +256,10 @@ impl Entities {
             .is_some_and(|spawn| applies && CHARM_IGNORED_RACES.contains(&spawn.race))
     }
 
+    /// Names the player in the notices `EQMac`'s server sends them alone
+    /// without naming anyone: a cast interruption (TAKP
+    /// `Mob::InterruptSpell`) and a buff's fade
+    /// (`Client::MakeBuffFadePacket`).
     fn name_the_player(&self, event: &mut WorldEvent, world: &World) {
         let (GameDialect::EqMac, Some(own)) = (self.dialect, *world.own_spawn) else {
             return;
