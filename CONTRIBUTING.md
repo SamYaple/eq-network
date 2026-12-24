@@ -1,5 +1,8 @@
 # Contributing
 
+Start with [AGENTS.md](AGENTS.md). It says what a pull request needs before it is
+merged, for coding agents and for people. This page has the details of the checks.
+
 Changes should preserve the boundary between transport framing, login packets,
 game packets, and session orchestration. Put a new action's byte layout in
 `eq-network-game` and expose it through a typed high-level command or method.
@@ -8,9 +11,10 @@ credentials outside this workspace.
 
 Public APIs require rustdoc that explains their purpose and, where applicable,
 their errors, panics, and safety requirements. Prefer domain structs and enums
-over unlabelled tuples, booleans, or raw opcodes. Mark public data types
-`#[non_exhaustive]` when compatible variants or fields may be added. Preserve
-unknown wire values when doing so helps diagnostics or forward compatibility.
+over unlabelled tuples, booleans, or raw opcodes. Commands and events are exhaustive on
+purpose, as [public API evolution](API-CONTRACT.md#public-api-evolution) says, so a
+new variant is a breaking change. Preserve unknown wire values when doing so helps
+diagnostics or forward compatibility.
 
 Tests must use synthetic packet data, with one exception: the replay clips
 under `crates/eq-network-replay/clips/`, a few packets each, cut from a
