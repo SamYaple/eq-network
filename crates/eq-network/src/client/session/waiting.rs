@@ -222,8 +222,10 @@ const fn rules(request: WaitedRequest) -> Rules {
         // A player who got into the group is told its members. Nothing comes
         // when it has filled up meanwhile (`EQEmu`'s `Client::GroupFollow`,
         // TAKP's `Client::Handle_OP_GroupFollow`), nor on `EQEmu` when the
-        // inviter has logged out (`Client::Handle_OP_GroupFollow2`). What the
-        // original client does meanwhile is not known: the limit is a choice.
+        // inviter has logged out (`Client::Handle_OP_GroupFollow2`). The
+        // Titanium program refuses other invitations meanwhile (0x49d654) and
+        // forgets this one once the player is in a group (0x458c07). What
+        // else ends its wait is not known yet: the limit is a choice.
         WaitedRequest::GroupJoin => Rules {
             whom: "the server about that group",
             limit: seconds(10),
