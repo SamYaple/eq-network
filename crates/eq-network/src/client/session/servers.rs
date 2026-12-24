@@ -554,6 +554,9 @@ pub(super) trait ServerType: Sync {
             self.targeting(setup),
             self.combat(setup),
             self.looting(setup),
+            // Before trades, which would explain away TAKP's farewell to the
+            // dead.
+            self.bleeding_out(setup),
             self.exchange(setup),
             self.abilities(setup),
             self.hide_answer(setup),
@@ -562,7 +565,6 @@ pub(super) trait ServerType: Sync {
             self.doors(setup),
             self.ground_items(setup),
             self.transfers(setup),
-            self.bleeding_out(setup),
             self.clock(setup),
             self.who(setup),
             self.friends_who(setup),
@@ -2272,9 +2274,10 @@ impl ServerType for Takp {
         offer(shared::transfers(self.rules(), setup, Home::Asked))
     }
 
-    /// TAKP announces no death to a player who bleeds out, nor to one
-    /// killed by a tick of damage or by their own hand, and waits for the
-    /// client's own report, as the official client sends.
+    /// TAKP names no death to a player killed by a tick of damage or by
+    /// their own hand, only a farewell. Nor does it to one who bleeds out,
+    /// where it waits for the client's own report, as the official client
+    /// sends.
     ///
     /// There is no count of what the player's items add yet, so the session
     /// holds every report back and names no threshold. TAKP adds more than

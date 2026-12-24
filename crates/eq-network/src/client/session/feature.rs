@@ -411,6 +411,8 @@ pub(in crate::client) struct World {
     /// The give or trade window asked for or open, which only the exchange
     /// feature changes.
     pub(super) exchange: Owned<Exchanging, super::exchange::Owner>,
+    /// When the session last sent a cancel for such a window.
+    pub(super) trade_closed: Owned<Option<Instant>, super::exchange::Owner>,
     /// The server's idea of the player's target, which only the targeting
     /// feature changes.
     pub(super) target: Owned<super::targeting::Target, super::targeting::Owner>,
@@ -499,6 +501,7 @@ impl World {
             carriers: Owned::new(eq_network_game::movement::Carriers::default()),
             sight: Owned::new(super::sight::Sight::default()),
             exchange: Owned::new(Exchanging::default()),
+            trade_closed: Owned::new(None),
             target: Owned::new(super::targeting::Target::default()),
             own_pet: Owned::new(None),
             objects: Owned::new(ZoneObjects::default()),

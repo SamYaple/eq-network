@@ -1,18 +1,29 @@
-//! The player's own report that they bled out, where the server leaves such
-//! deaths to the client.
+//! The player's own deaths that TAKP never names to them.
 //!
 //! TAKP tells a player killed by a blow that they died (`OP_Death`), but
-//! not one who bleeds out while unconscious, nor one killed by a tick of
-//! damage or by their own hand (`zone/attack.cpp` `GenerateDeathPackets`,
-//! `CalcHPRegen` in `zone/client_mods.cpp`). The official client reports
-//! such a death itself, and TAKP takes the report without checking the
-//! player's HP (`zone/client_packet.cpp` `Handle_OP_Death`). The host decides
-//! when to report, since only it adds up the HP equipped items give, which
-//! the server's report leaves out; the session refuses a report the
-//! server's own last word rules out. Once a report goes out, the player is
-//! dead to every feature and to the host, as if the server had said so:
-//! the session hears the death it made happen ([`World::happened`]) as it
-//! hears the server's, so one feature, transfers, owns the death.
+//! not one killed by a tick of damage or by their own hand, nor one who
+//! bleeds out while unconscious (`zone/attack.cpp` `GenerateDeathPackets`,
+//! `CalcHPRegen` in `zone/client_mods.cpp`).
+//!
+//! The server ends the first two lives itself: it leaves the corpse, and
+//! closes the session 25 seconds later unless the player asks their way
+//! home (`zone/zoning.cpp` `GoToDeath`). Whatever kills a player, it first
+//! cancels a trade in their own name, open or not (`zone/client.cpp`
+//! `SendLogoutPackets`), and it does that at no other time. The session
+//! takes this farewell for the player's death where no trade explains it
+//! and the server's own word doesn't follow.
+//!
+//! It never ends the third. The official client reports such a death
+//! itself, and TAKP takes the report without checking the player's HP
+//! (`zone/client_packet.cpp` `Handle_OP_Death`). The host decides when to
+//! report, since only it adds up the HP equipped items give, which the
+//! server's report leaves out; the session refuses a report the server's
+//! own last word rules out.
+//!
+//! Either way the player is then dead to every feature and to the host, as
+//! if the server had said so: the session hears the death it made happen
+//! ([`World::happened`]) as it hears the server's, so one feature,
+//! transfers, owns the death.
 //!
 //! TAKP's report leaves out what the player's items add, so a living
 //! player in HP gear can show the threshold, and TAKP kills whoever the
@@ -28,11 +39,20 @@ use super::{
 use anyhow::Result;
 use eq_network_game::{control::VitalsCommand, stamp::Stamped};
 use eq_network_game::{
+    exchange::ExchangeUpdate,
     message::Message,
     request::Request,
     world::{Capability, WorldEvent},
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// How long the server's own word of a death may follow its farewell. Both
+/// leave in one step, so only a lost packet comes between them.
+const NAMED: Duration = Duration::from_secs(1);
+
+/// How long after the session's own cancel of a trade the server's answer
+/// may come. The answer looks like the farewell.
+const ANSWER: Duration = Duration::from_secs(10);
 
 /// How a server type counts the HP the player's items add, which its HP
 /// report leaves out, from what the session knows of them; or why it
@@ -51,6 +71,21 @@ pub(super) struct BleedingOut {
     /// The player's current HP in the server's last report for them, which
     /// leaves out what equipped items add.
     reported: Option<i32>,
+    /// When the server said farewell to the player, while the death it
+    /// means has no name yet.
+    farewell: Option<Instant>,
+}
+
+/// The death the server would have named: the player's corpse keeps their
+/// spawn ID, as TAKP's own death packets say.
+fn death(spawn_id: u16) -> Message {
+    Message::Event(WorldEvent::Death(zoning::Death {
+        spawn_id: u32::from(spawn_id),
+        killer_id: 0,
+        corpse_id: u32::from(spawn_id),
+        bind_zone_id: 0,
+        corpse_name: None,
+    }))
 }
 
 impl BleedingOut {
@@ -59,6 +94,7 @@ impl BleedingOut {
             threshold,
             items,
             reported: None,
+            farewell: None,
         }
     }
 
@@ -107,6 +143,26 @@ impl Feature for BleedingOut {
 
     fn capabilities(&self) -> Vec<Capability> {
         vec![Capability::BleedingOut]
+    }
+
+    /// Takes the server's farewell, which looks like the end of a trade. It
+    /// means a death only where no trade is open or was just closed, and
+    /// where the HP reported just before allow it.
+    fn explain(&mut self, message: &mut Message, world: &World, now: Instant) {
+        let Message::Event(WorldEvent::Exchange(ExchangeUpdate::Cancelled { by })) = message else {
+            return;
+        };
+        let answered = world
+            .trade_closed
+            .is_some_and(|closed| now.saturating_duration_since(closed) < ANSWER);
+        if world.is_player(*by)
+            && world.exchange.is_none()
+            && !answered
+            && self.reported.is_some_and(|hp| hp <= self.threshold)
+        {
+            self.farewell = Some(now);
+            *message = Message::Withheld;
+        }
     }
 
     fn hears(&self, message: &Message, world: &World) -> bool {
@@ -162,15 +218,7 @@ impl Feature for BleedingOut {
             "Death: reported that the player bled out at {current} HP with what their items add (threshold {})",
             self.threshold
         ))?;
-        // The death the server would have named: the player's corpse keeps
-        // their spawn ID, as TAKP's own death packets say.
-        world.happened(Message::Event(WorldEvent::Death(zoning::Death {
-            spawn_id: u32::from(spawn_id),
-            killer_id: 0,
-            corpse_id: u32::from(spawn_id),
-            bind_zone_id: 0,
-            corpse_name: None,
-        })));
+        world.happened(death(spawn_id));
         Ok(())
     }
 
@@ -181,6 +229,27 @@ impl Feature for BleedingOut {
         _out: &mut Out<'_, '_>,
     ) -> Result<()> {
         self.note(message, world);
+        Ok(())
+    }
+
+    /// Makes the death known that the server's farewell meant, where its own
+    /// word of it has not come.
+    fn tick(&mut self, now: Instant, world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
+        let unnamed = self
+            .farewell
+            .is_some_and(|said| now.saturating_duration_since(said) >= NAMED);
+        if !unnamed {
+            return Ok(());
+        }
+        self.farewell = None;
+        let Some(spawn_id) = world.own_spawn.filter(|_| !world.lifecycle.is_dead()) else {
+            return Ok(());
+        };
+        out.log.diagnostic(
+            "Death: the server said farewell to the player and named no death, as after a tick of damage"
+                .into(),
+        )?;
+        world.happened(death(spawn_id));
         Ok(())
     }
 }

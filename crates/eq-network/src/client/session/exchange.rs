@@ -207,6 +207,13 @@ impl Exchanges {
         Ok(())
     }
 
+    /// Sends the cancel of a window or a request, and keeps when.
+    fn send_cancel(with: u16, world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
+        out.request_or_end(&Request::CancelTrade { with })?;
+        *world.trade_closed.write(&OWNER) = Some(out.now);
+        Ok(())
+    }
+
     /// Closes the window, or withdraws a request not yet answered; what the
     /// trade slots held comes back from the server.
     fn cancel(world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
@@ -214,9 +221,7 @@ impl Exchanges {
         let (Some(exchange), true) = (**world.exchange, admitted) else {
             return Ok(());
         };
-        out.request_or_end(&Request::CancelTrade {
-            with: exchange.with,
-        })?;
+        Self::send_cancel(exchange.with, world, out)?;
         world.exchange.write(&OWNER).0 = None;
         if !matches!(exchange.stage, Stage::Asked(_)) {
             close_exchange(world, true, out)?;
@@ -266,9 +271,7 @@ impl Exchanges {
         let answers =
             exchange.partner == Partner::Player || out.wire.window_closes().cancel_for_any_partner;
         if answers && admitted {
-            out.request_or_end(&Request::CancelTrade {
-                with: exchange.with,
-            })?;
+            Self::send_cancel(exchange.with, world, out)?;
         }
         world.exchange.write(&OWNER).0 = None;
         close_exchange(world, true, out)
