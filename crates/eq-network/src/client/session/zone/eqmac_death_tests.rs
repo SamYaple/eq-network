@@ -1,5 +1,5 @@
-//! Deaths TAKP names to everybody but the player, through its own features
-//! and its wire's reading of the farewell.
+//! Deaths TAKP names to everybody but the player, and the one it leaves to
+//! the client, through its own features and its wire's reading.
 use super::super::{
     exchange::{Exchange, Stage},
     feature::testing,
@@ -8,8 +8,11 @@ use super::*;
 use crate::client::ServerProtocol;
 use crate::world::{ItemHitPoints, Position, WorldEvent};
 use eq_network_game::{
+    command::EncodedCommand,
+    control::VitalsCommand,
     exchange::{eqmac, Partner, TradeCommand},
     food::AutoEat,
+    inventory::{Inventory, InventoryUpdate},
     quarm,
     stamp::Stamp,
     zoning::{BindPoint, Death},
@@ -72,6 +75,25 @@ impl Life {
         (deaths.collect(), asked.count())
     }
 
+    /// Asks this many seconds in, as a host would, that the player bled out:
+    /// what went to the server, and how many deaths the host heard of.
+    fn asks(&mut self, seconds: f32) -> (Vec<EncodedCommand>, usize) {
+        let command = ClientCommand::Vitals(Stamp::now(5).on(VitalsCommand::BledOut));
+        let outcome = testing::run_on(self.server.wire(), |out| -> Result<()> {
+            out.now = self.began + Duration::from_secs_f32(seconds);
+            let (features, world) = (&mut self.features, &mut self.world);
+            assert!(features.handle(&command, world, out)?);
+            settle(features, world, out, true)?;
+            Ok(())
+        });
+        outcome.result.unwrap();
+        let deaths = outcome
+            .events
+            .iter()
+            .filter(|event| matches!(event, ClientEvent::World(WorldEvent::Death(_))));
+        (outcome.sent, deaths.count())
+    }
+
     /// What a tick of poison that kills sends the player: their HP, without
     /// what their items add, and a trade's cancel in this spawn's name.
     fn farewell(&self, current: i32, by: u16) -> Vec<Message> {
@@ -127,6 +149,38 @@ fn a_death_takp_names_is_told_once_with_its_killer() {
     blow.push(Message::Event(WorldEvent::Death(named.clone())));
     assert_eq!(life.hears(1.0, blow).0, [named]);
     assert_eq!(life.hears(3.0, vec![]).0, []);
+}
+
+#[test]
+fn a_player_who_bleeds_out_on_takp_dies_once() {
+    let mut life = Life::new(ServerProtocol::Takp);
+    let mut player = testing::player(7);
+    (player.level, player.race, player.class) = (34, 1, Some(1));
+    life.world.player.admit(player);
+    let mut inventory = Inventory::default();
+    inventory.apply(InventoryUpdate::Snapshot(vec![testing::worn_item(1, 25)]));
+    *life.world.inventory = inventory.into();
+    let report = |current| {
+        vec![Message::Event(WorldEvent::HitPoints {
+            spawn_id: 7,
+            current,
+            maximum: 2008,
+            items: ItemHitPoints::LeftOutOfCurrent,
+        })]
+    };
+    // The server takes a point every six seconds. Its -35 is -10 with the
+    // items' 25, and that player lives.
+    for (seconds, current) in [(1.0, -33), (7.0, -34), (13.0, -35)] {
+        assert_eq!(life.hears(seconds, report(current)), (vec![], 0));
+        assert_eq!(life.asks(seconds), (vec![], 0), "at {current}");
+    }
+    life.hears(19.0, report(-36));
+    assert_eq!(life.asks(19.0), (vec![quarm::bled_out(7, 34).unwrap()], 1));
+    // The dead player asks their way home once, and the server's farewell
+    // is no second death.
+    let farewell = life.farewell(-36, 7);
+    assert_eq!(life.hears(19.1, farewell), (vec![], 1));
+    assert_eq!(life.hears(25.0, vec![]), (vec![], 0));
 }
 
 #[test]

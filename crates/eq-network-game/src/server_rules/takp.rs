@@ -108,7 +108,7 @@ pub(super) const RULES: ServerRules = ServerRules {
     buff_cancel: source(BuffCancel::MacRecord, "Client::Handle_OP_Buff"),
     own_death_report: source(
         Some(-11),
-        "zone/attack.cpp Mob::HasDied takes below -10 as dead; no report goes out yet",
+        "zone/attack.cpp Mob::HasDied takes below -10 as dead, Client::Handle_OP_Death the report",
     ),
     corpse_consent: source(CorpseConsent::Toggles, "Client::Handle_OP_Consent"),
     corpse_drop: source(false, "the server has no such request"),

@@ -15,10 +15,9 @@
 //!
 //! It never ends the third. The official client reports such a death
 //! itself, and TAKP takes the report without checking the player's HP
-//! (`zone/client_packet.cpp` `Handle_OP_Death`). The host decides when to
-//! report, since only it adds up the HP equipped items give, which the
-//! server's report leaves out; the session refuses a report the server's
-//! own last word rules out.
+//! (`zone/client_packet.cpp` `Handle_OP_Death`). The host asks for the
+//! report when it finds the player's HP, with what their items add, at the
+//! threshold; the session refuses one the server's own word rules out.
 //!
 //! Either way the player is then dead to every feature and to the host, as
 //! if the server had said so: the session hears the death it made happen
@@ -32,6 +31,12 @@
 //! count with the server's report is at or below the threshold. Until a
 //! server type has a count, the session refuses every report and names no
 //! threshold, so a host asks for none.
+//!
+//! A wrong count alone must not kill a living player either. The server's
+//! reports show by themselves whether the player bleeds: it takes one point
+//! every six seconds, and only from a player at 0 HP or below
+//! (`CalcHPRegen`). So the last report must also be one point below the one
+//! before it, which costs a player who bleeds out six seconds at most.
 use super::{
     feature::{Feature, Handled, Out, Refused, World},
     zoning, ClientCommand, ClientEvent,
@@ -40,6 +45,7 @@ use anyhow::Result;
 use eq_network_game::{control::VitalsCommand, stamp::Stamped};
 use eq_network_game::{
     exchange::ExchangeUpdate,
+    inventory::{takp_item_hit_points, Wearer},
     message::Message,
     request::Request,
     world::{Capability, WorldEvent},
@@ -59,6 +65,34 @@ const ANSWER: Duration = Duration::from_secs(10);
 /// cannot. Only called once the player's items are known.
 pub(super) type ItemCount = fn(&World) -> Result<i32, &'static str>;
 
+/// The one worn effect among TAKP's items that adds HP, and how much:
+/// Spiritual Discipline, on the Bandana of Joanne's Discipline (item 29555).
+/// Read from TAKP's own database (`utils/sql/database_full`, the dump of
+/// 2026-11-18), where 723 items have a worn effect.
+const SPIRITUAL_DISCIPLINE: (u32, i64) = (2072, 150);
+
+/// The HP TAKP counts for the player's items ([`takp_item_hit_points`]).
+///
+/// It leaves out an item above the player's level, which TAKP counts only
+/// for an account of status 80 or more.
+pub(super) fn takp_items(world: &World) -> Result<i32, &'static str> {
+    let wearer = world.player.as_ref().and_then(|player| {
+        Some(Wearer {
+            level: player.level,
+            race: player.race,
+            class: player.class?,
+        })
+    });
+    let Some(wearer) = wearer else {
+        return Err("The player's class is not known, so their items cannot be counted");
+    };
+    let (discipline, adds) = SPIRITUAL_DISCIPLINE;
+    let count = takp_item_hit_points(&world.inventory, wearer, |spell_id, _| {
+        Some(if spell_id == discipline { adds } else { 0 })
+    });
+    Ok(i32::try_from(count.hit_points).unwrap_or(i32::MAX))
+}
+
 /// Reporting that the player bled out, at the HP the server type takes as
 /// death.
 pub(super) struct BleedingOut {
@@ -71,6 +105,9 @@ pub(super) struct BleedingOut {
     /// The player's current HP in the server's last report for them, which
     /// leaves out what equipped items add.
     reported: Option<i32>,
+    /// Whether that report was one point below the one before it, as the
+    /// server's reports of a player who bleeds are.
+    bleeding: bool,
     /// When the server said farewell to the player, while the death it
     /// means has no name yet.
     farewell: Option<Instant>,
@@ -94,17 +131,20 @@ impl BleedingOut {
             threshold,
             items,
             reported: None,
+            bleeding: false,
             farewell: None,
         }
     }
 
-    /// Keeps the server's last word on the player's HP.
+    /// Keeps the server's last word on the player's HP. The same report
+    /// again says nothing new.
     fn note(&mut self, message: &Message, world: &World) {
         if let Message::Event(WorldEvent::HitPoints {
             spawn_id, current, ..
         }) = message
         {
-            if world.is_player(*spawn_id) {
+            if world.is_player(*spawn_id) && self.reported != Some(*current) {
+                self.bleeding = self.reported.and_then(|hp| hp.checked_sub(1)) == Some(*current);
                 self.reported = Some(*current);
             }
         }
@@ -130,6 +170,9 @@ impl BleedingOut {
         let current = reported.saturating_add(count(world)?);
         if current > self.threshold {
             return Err("The player's HP, with what their items add, is above the death threshold");
+        }
+        if !self.bleeding {
+            return Err("The server's last reports do not show the player bleeding");
         }
         Ok(current)
     }
@@ -261,7 +304,8 @@ mod tests {
     use eq_network_game::stamp::Stamp;
     use eq_network_game::{
         command::EncodedCommand,
-        inventory::{Inventory, InventoryUpdate},
+        inventory::{Inventory, InventoryItem, InventorySlot, InventoryUpdate},
+        items::{EquipmentRules, WornEffect},
         world::ItemHitPoints,
     };
     use std::time::Instant;
@@ -296,7 +340,7 @@ mod tests {
     fn world() -> World {
         let mut world = World::new(5);
         let mut player = testing::player(7);
-        player.level = 34;
+        (player.level, player.race, player.class) = (34, 1, Some(1));
         world.player.admit(player);
         *world.own_spawn = Some(7);
         *world.admitted = Some(Instant::now());
@@ -415,11 +459,70 @@ mod tests {
     fn a_report_before_admission_counts() {
         let mut bleeding = BleedingOut::new(-11, Some(adding::<0>));
         let mut world = world();
-        bleeding
-            .admit(&report(7, -12), &mut world, Instant::now())
-            .unwrap();
+        for current in [-11, -12] {
+            bleeding
+                .admit(&report(7, current), &mut world, Instant::now())
+                .unwrap();
+        }
         let (sent, _) = ask(&mut bleeding, &mut world);
         assert_eq!(sent.len(), 1);
+    }
+
+    #[test]
+    fn a_wrong_count_alone_kills_nobody() {
+        // This count misses what the player's items add, so it takes a
+        // living player for one far below the threshold.
+        let mut bleeding = BleedingOut::new(-11, Some(adding::<0>));
+        let mut world = world();
+        for current in [80, -50, -45, -45] {
+            hear(&mut bleeding, &mut world, 7, current);
+            assert_eq!(ask(&mut bleeding, &mut world).0, [], "at {current}");
+        }
+        let (_, said) = ask(&mut bleeding, &mut world);
+        assert!(said[0].contains("do not show"), "{said:?}");
+        // The server takes one point only from a player who bleeds. Its
+        // report a second time changes nothing.
+        hear(&mut bleeding, &mut world, 7, -46);
+        hear(&mut bleeding, &mut world, 7, -46);
+        assert_eq!(ask(&mut bleeding, &mut world).0.len(), 1);
+    }
+
+    #[test]
+    fn takp_counts_what_the_player_wears() {
+        let with_effect = |mut item: InventoryItem, spell_id| {
+            item.details.equipment = Some(EquipmentRules {
+                worn: Some(WornEffect {
+                    spell_id,
+                    effect_type: 2,
+                    level: 0,
+                    level2: 0,
+                }),
+                ..EquipmentRules::default()
+            });
+            item
+        };
+        let mut world = world();
+        assert_eq!(takp_items(&world), Ok(0));
+        // Haste adds no HP; the discipline adds 150 to the item's own 100.
+        let mut items = vec![
+            with_effect(testing::worn_item(1, 25), 998),
+            with_effect(testing::worn_item(2, 100), 2072),
+            testing::worn_item(22, 400),
+        ];
+        let mut inventory = Inventory::default();
+        inventory.apply(InventoryUpdate::Snapshot(items.clone()));
+        *world.inventory = inventory.clone().into();
+        assert_eq!(takp_items(&world), Ok(275));
+        // What the player just put on counts, whatever the server says of it.
+        items[2].slot = InventorySlot(20);
+        inventory.apply(InventoryUpdate::Prediction(items));
+        *world.inventory = inventory.into();
+        assert_eq!(takp_items(&world), Ok(675));
+        // Without a class nothing can be told.
+        let mut player = testing::player(7);
+        player.class = None;
+        world.player.admit(player);
+        assert!(takp_items(&world).is_err());
     }
 
     #[test]
@@ -438,6 +541,7 @@ mod tests {
     fn the_dead_report_no_second_death() {
         let mut bleeding = BleedingOut::new(-11, Some(adding::<0>));
         let mut world = world();
+        hear(&mut bleeding, &mut world, 7, -10);
         hear(&mut bleeding, &mut world, 7, -11);
         assert_eq!(ask(&mut bleeding, &mut world).0.len(), 1);
         // The zone loop hands the news on; transfers marks the death.

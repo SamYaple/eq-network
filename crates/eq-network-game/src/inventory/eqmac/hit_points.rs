@@ -48,8 +48,10 @@ pub struct ItemHitPointCount {
 /// Something [`takp_item_hit_points`] could not settle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum UnsettledItem {
-    /// The inventory has not arrived, cannot be trusted, or has moves in
-    /// flight; nothing is counted.
+    /// The inventory has not arrived or cannot be trusted, and nothing is
+    /// counted; or it has moves in flight, which count as made. The server
+    /// answers a move only when it refuses it, so they can stay in flight
+    /// for the whole visit to a zone.
     Inventory,
     /// A worn effect whose spell the caller had no data for; its HP is not
     /// counted.
@@ -87,8 +89,11 @@ pub fn takp_item_hit_points(
     worn_effect: impl Fn(u32, u8) -> Option<i64>,
 ) -> ItemHitPointCount {
     let mut count = ItemHitPointCount::default();
-    if !inventory.received() || inventory.stale() || inventory.predicted() {
+    let known = inventory.received() && !inventory.stale();
+    if !known || inventory.predicted() {
         count.unsettled.push(UnsettledItem::Inventory);
+    }
+    if !known {
         return count;
     }
     let items = inventory.items();
@@ -277,6 +282,20 @@ mod tests {
             takp_item_hit_points(&stale, WARRIOR_HUMAN, |_, _| None),
             ItemHitPointCount {
                 hit_points: 0,
+                unsettled: vec![UnsettledItem::Inventory],
+            }
+        );
+    }
+
+    #[test]
+    fn a_move_in_flight_counts_as_made() {
+        let mut inventory = held(vec![item(1, 10), item(22, 20)]);
+        inventory.apply(InventoryUpdate::Prediction(vec![item(1, 10), item(20, 20)]));
+        assert!(inventory.predicted());
+        assert_eq!(
+            takp_item_hit_points(&inventory, WARRIOR_HUMAN, |_, _| None),
+            ItemHitPointCount {
+                hit_points: 30,
                 unsettled: vec![UnsettledItem::Inventory],
             }
         );
