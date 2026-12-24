@@ -24,6 +24,7 @@ use std::{
 
 mod aa_readiness_tests;
 mod dropped_packet_tests;
+mod logout_close_tests;
 mod racial_hide_tests;
 
 struct Script {

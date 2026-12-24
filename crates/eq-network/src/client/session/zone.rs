@@ -18,7 +18,7 @@ use eq_network_game::{
 
 use super::admission::{Handshake, HandshakeComplete, Zone};
 use super::coverage::{Stage, Unheard};
-use crate::client::{GapKind, PlayerAdmissionError};
+use crate::client::{CancellationToken, GapKind, PlayerAdmissionError};
 use eq_network_game::{
     message::{Message, Part},
     objects::ObjectUpdate,
@@ -520,6 +520,26 @@ fn observe_receive_clock(
     log.freshness.observe(active);
 }
 
+/// How long a player whom the zone logged out waits for it to close, where
+/// the account stays taken until then. As long as the wait for the logout's
+/// reply, and ours: what the official client does is unread.
+const LOGOUT_CLOSE: Duration = Duration::from_secs(10);
+
+/// Whether the zone closes the connection within `limit`. What it still
+/// sends is for a player who has left.
+fn closes(session: &mut impl Transport, stop: &CancellationToken, limit: Duration) -> bool {
+    let began = Instant::now();
+    while !stop.is_cancelled() && began.elapsed() < limit {
+        if session
+            .receive_until(Instant::now() + pacing::TURN)
+            .is_err()
+        {
+            return true;
+        }
+    }
+    false
+}
+
 // The linear handshake keeps packet ordering and state transitions together.
 // Retire before close so other threads see Unavailable during network teardown.
 // The wrapper also retires on exits that bypass an explicit close.
@@ -933,7 +953,11 @@ fn run_connected_owner(
             follows_zones,
         )? {
             log.freshness.retire();
-            session.close()?;
+            let held =
+                matches!(exit, ZoneExit::CharacterSelect) && server.rules().held_until_close.value;
+            if !(held && closes(session, stop, LOGOUT_CLOSE)) {
+                session.close()?;
+            }
             return Ok(exit);
         }
         observe_receive_clock(
