@@ -762,9 +762,9 @@ pub fn spawns(body: &[u8]) -> Result<SpawnBatch> {
 }
 
 /// The spawns in an unpacked batch (TAKP `common/patches/mac_structs.h`
-/// `Spawn_Struct`, 224 bytes each): among them the class at 87, in the Mac
-/// client's numbering and read back into the server's ([`server_class`]),
-/// and the level at 89.
+/// `Spawn_Struct`, 224 bytes each): among them the body type at 78, the
+/// class at 87, in the Mac client's numbering and read back into the server's
+/// ([`server_class`]), and the level at 89.
 fn decoded_spawns(data: &[u8]) -> Result<SpawnBatch> {
     let (records, rest) = data.as_chunks::<SPAWN_SIZE>();
     ensure!(
@@ -818,8 +818,7 @@ fn spawn_record(record: &[u8; SPAWN_SIZE]) -> Result<SpawnState> {
         pet_owner: Some(half(record, 18)?).filter(|owner| *owner != 0),
         hp_percent: None,
         posture: None,
-        // The Mac-era record's body type is unread.
-        body_type: None,
+        body_type: Some(u32::from(half(record, 78)?)),
     })
 }
 
