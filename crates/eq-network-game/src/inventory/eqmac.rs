@@ -435,8 +435,9 @@ fn item_at_for(
             // where that is zero, so the level a click needs is not known.
             required_level: 0,
             effect_level: effect.level,
-            cast_time_ms: u32::try_from(record.signed_word(292)?)
-                .context("invalid EQMac cast time")?,
+            // Items have -1 here for an instant cast. The servers cast at
+            // once for any time below zero (`Handle_OP_CastSpell`).
+            cast_time_ms: u32::try_from(record.signed_word(292)?).unwrap_or(0),
             // `MacItem` leaves the recast time out.
             recast_delay_seconds: 0,
             recast_type: 0,

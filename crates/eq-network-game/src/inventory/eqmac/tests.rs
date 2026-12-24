@@ -354,6 +354,35 @@ fn the_one_effect_is_a_click_a_proc_or_a_scroll_by_its_type() {
     assert_eq!(plain.scroll_spell, None);
 }
 
+/// 43 of TAKP's click items have -1 for their cast time, such as the Fungi
+/// Covered Great Staff. Its server casts them at once, and so does Quarm's.
+#[test]
+fn a_cast_time_below_zero_is_an_instant_click() {
+    let mut staff = record(0, 77, 22);
+    staff[279] = 4;
+    put(&mut staff, 280, &93u16.to_le_bytes());
+    let place = |slot: i16| u8::try_from(slot).ok();
+    for rules in [ItemRules::Takp, ItemRules::Quarm] {
+        let instant = decode_with(PLACED_OPCODE, &staff, rules).unwrap();
+        let viewed = trade_view(&staff, place).unwrap();
+        for time in [-1, -500, i32::MIN] {
+            let mut staff = staff.clone();
+            put(&mut staff, 292, &time.to_le_bytes());
+            let read = decode_with(PLACED_OPCODE, &staff, rules).unwrap();
+            let Some(InventoryUpdate::Set(items)) = &read else {
+                panic!("not a placed item");
+            };
+            assert!(!items[0].is_unreadable(), "cast time {time}");
+            let effect = items[0].activation.effect.as_ref().unwrap();
+            assert_eq!((effect.spell_id, effect.cast_time_ms), (93, 0));
+            // Nothing else about the item depends on it.
+            assert_eq!(read, instant);
+            // The other player's offer shows it as well.
+            assert_eq!(trade_view(&staff, place).unwrap(), viewed);
+        }
+    }
+}
+
 #[test]
 fn stacks_follow_takps_rule_and_count_their_units() {
     let mut rations = record(0, 80, 22);
