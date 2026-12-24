@@ -95,7 +95,8 @@ pub struct ClickEffect {
     pub required_level: u8,
     /// Original `Click.Level` field, retained independently.
     pub effect_level: u8,
-    /// Serialized base cast time in milliseconds.
+    /// Serialized base cast time in milliseconds. The Mac servers' times below
+    /// zero, for an instant cast, read as zero.
     pub cast_time_ms: u32,
     /// Serialized reuse duration in seconds.
     pub recast_delay_seconds: u32,

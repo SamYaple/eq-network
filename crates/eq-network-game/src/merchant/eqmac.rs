@@ -275,6 +275,30 @@ mod tests {
         assert_eq!(items[0].item.charges, 4);
     }
 
+    /// A player can sell a shop an item whose click has a cast time of -1.
+    /// The list comes in one piece, so what does not read there closes the
+    /// whole shop.
+    #[test]
+    fn an_instant_click_item_leaves_the_rest_of_the_shop_for_sale() {
+        let mut hide = listed(2333, 4, 900);
+        let item = &mut hide[2..];
+        item[279] = 1;
+        item[280..282].copy_from_slice(&93u16.to_le_bytes());
+        item[292..296].copy_from_slice(&(-1i32).to_le_bytes());
+        let bytes = stock(&[listed(13005, 3, 25), hide, listed(13006, 5, 30)]);
+        for rules in [
+            crate::inventory::ItemRules::Takp,
+            crate::inventory::ItemRules::Quarm,
+        ] {
+            let items = eqmac_list_with(&bytes, rules).unwrap();
+            let shown: Vec<_> = items
+                .iter()
+                .map(|listed| (listed.slot, listed.item.details.id, listed.price))
+                .collect();
+            assert_eq!(shown, [(3, 13005, 25), (4, 2333, 900), (5, 13006, 30)]);
+        }
+    }
+
     #[test]
     fn requests_are_takps_sixteen_bit_layouts() {
         // The program writes only the merchant and the player.
