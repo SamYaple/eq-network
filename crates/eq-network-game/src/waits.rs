@@ -34,6 +34,8 @@ pub enum WaitedRequest {
     Poison,
     /// Begging, or picking a pocket.
     Ask,
+    /// Asking an adventure merchant for a list of what they sell.
+    AdventureOpening,
 }
 
 impl WaitedRequest {
@@ -52,6 +54,7 @@ impl WaitedRequest {
             Self::Bandage => "bandage",
             Self::Poison => "poison",
             Self::Ask => "ask",
+            Self::AdventureOpening => "adventure_opening",
         }
     }
 }
@@ -100,6 +103,7 @@ mod tests {
             WaitedRequest::Bandage,
             WaitedRequest::Poison,
             WaitedRequest::Ask,
+            WaitedRequest::AdventureOpening,
         ] {
             assert_eq!(serde_json::to_value(request).unwrap(), request.name());
         }
