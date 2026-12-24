@@ -4,9 +4,8 @@ This is what a pull request needs before we merge it. It is written for coding
 agents and holds for people too. Read all of it before you write code, then the
 linked page for the part you change.
 
-Every change is reviewed against one question: does the session now send and
-understand what that server's original client does, or differ on purpose and say
-so, with a test that would catch the change being undone?
+In short: send and understand what that server's original client does, or differ on
+purpose and say so, with a test that catches the change being undone.
 
 ## Before you start
 
@@ -37,10 +36,14 @@ that the change was not tried live.
 
 ## Where a change goes
 
-[ARCHITECTURE.md](ARCHITECTURE.md#where-a-change-goes) has the table. Its main line:
-`eq-network-game` turns values into bytes and bytes into values and knows no
-session. `eq-network` decides when to send and what an answer means, in one
-`Feature` for each part of the game.
+[ARCHITECTURE.md](ARCHITECTURE.md#where-a-change-goes) has the table. In short:
+
+| Crate | What it owns |
+| --- | --- |
+| `eq-network-transport` | Reliability, order, pacing and time on the wire |
+| `eq-network-login` | Login packets, their encryption and the server list |
+| `eq-network-game` | Values into bytes and bytes into values, with no session |
+| `eq-network` | When to send and what an answer means, in one `Feature` for each part of the game |
 
 Four kinds of difference have four places, and code asks them by name:
 
@@ -74,14 +77,16 @@ them, or write a named predicate that does.
    turn down a second special case beside a first, a flag that a later step checks
    to undo an earlier one, and the same condition repeated in several features.
 6. **Decoders never guess and never panic.** Read a record through `read::` and a
-   table through `get`. Bytes that can't be read are an error the host is told of as a
-   `Gap`. Keep unknown values that help a diagnosis.
+   table through `get`, and return an error for bytes that can't be read. The session
+   tells the host of a game message it could not read or use as a `Gap`; never drop one
+   in silence. Keep unknown values that help a diagnosis.
 7. **Each fact has one owner.** Shared state is an `Owned` field of `World` that only
    its feature writes. A feature names every message it takes in `hears`.
 8. **Sent is not accepted.** A request holds what it uses until the answer settles
    it. If the server may stay silent, the wait is a `WaitedRequest` with a limit, not a
-   timer of its own. A late answer settles its own request and nothing newer, and the
-   session never repeats by itself what must happen only once. See
+   timer of its own. A late answer settles its own request and nothing newer. The
+   session never sends a request again by itself, and `Unconfirmed` is neither a yes nor
+   leave to retry. See
    [requests waiting for an answer](API-CONTRACT.md#requests-waiting-for-an-answer).
 9. **Think through every end.** Dying, zoning, camping, a lost link and a second
    request before the first is answered each need a defined result.
@@ -98,23 +103,28 @@ them, or write a named predicate that does.
   you think of an `#[allow]` or `#[expect]`, and give the reason if you need one.
 - Use named structs and enums, not bare tuples, flags or opcodes.
 - Public items need rustdoc, with their errors where they have any.
-- Adding a variant or a public field breaks the programs that use the library. Do it
-  when it is right, not in passing, and mark the changelog line **Breaking:** with what
-  a host must change. See [public API evolution](API-CONTRACT.md#public-api-evolution).
+- A new variant of an exhaustive enum and a new required field break the programs that
+  use the library. Do it when it is right, not in passing, and add a **Breaking:** line
+  to the changelog that says what a host must change. Don't add `#[non_exhaustive]` to
+  avoid one: that is a break too. See [public API evolution](API-CONTRACT.md#public-api-evolution).
 - A comment says what the rule is and what it rests on, in plain words. It does not
   tell the history of the change or repeat the code.
-- Labels such as `6.489`, `R49-3` or `eq-abcd` in comments are entries in the
-  maintainers' own lists. You need none of them, and don't invent new ones.
+- Labels such as `6.489` or `eq-abcd` in comments belong to the maintainers' own lists.
+  Don't add any.
 
 ## Tests
 
-- **Prove each test.** Undo or break the rule, see the test fail for the right reason,
-  then restore it. Do this for each branch of the rule. Reviewers do the same, and a
-  rule no test holds comes back to you.
-- A bug fix needs a test that fails on `main`.
+- **Prove each test.** Break the rule, see the test fail for the right reason while its
+  neighbours pass, then restore it and run once more. Do this for each branch your change
+  adds or alters. Reviewers do the same, and a rule no test holds comes back to you.
+- A bug fix needs a test that fails with the old behaviour. An error because a new
+  function is missing is not such a failure.
 - Test a codec with exact bytes: a record of the right length, a short one, a long one
   and values out of range. Test a feature through its public steps with
-  `feature::testing`, and the order in which things happen, not only the last state.
+  `feature::testing`, and check the events in the order the host gets them, not only the
+  last state. What follows from one message may reach the host in a later frame.
+- Test loss, pacing and time limits with the simulated link and clock of `bad_link`. Try
+  a quiet stretch in which only one side speaks as well as one in which both do.
 - Cover the late answer, no answer, a refusal, and a zone change while a request waits.
 - Check every server type the change can reach, and that the others still send the same.
 - Pass the time in; don't sleep to wait for it.
@@ -130,7 +140,7 @@ together in the same pull request:
 | Test | What it holds |
 | --- | --- |
 | `session/zone/readme_tests.rs` | README's table of what each server type offers |
-| `servers/rule_table_tests.rs` | [docs/api/server-rules.md](docs/api/server-rules.md), written from the rules. After a change that is meant, run it once with `EQ_WRITE_DOCS=1` |
+| `servers/rule_table_tests.rs` | [docs/api/server-rules.md](docs/api/server-rules.md), written from the rules. After a change that is meant, run this one test with `EQ_WRITE_DOCS=1`, read the diff, and run it again with the variable unset |
 | `server_rules/tests.rs` | Every rule has its evidence and every server answers it |
 | `session/coverage/tests.rs` | The list of messages each generation's servers send, and what we read of them |
 | `session/zone/hears_tests.rs` | What each feature says it hears and what it reads |
@@ -138,8 +148,9 @@ together in the same pull request:
 
 ## Checks to run
 
-GitHub checks only the format and the dependency policy, and on a first pull request not
-before a maintainer allows it. **You run the rest**, on the last commit you push. Both the default build and `--all-features` count:
+The automatic checks cover only the format and the dependency policy, and on a first
+pull request they wait for a maintainer. **You run the rest**, on the last commit you
+push. Both the default build and `--all-features` count:
 
 ```console
 cargo +1.99.0 fmt --all -- --check
@@ -154,8 +165,9 @@ RUSTDOCFLAGS="-D warnings" cargo +1.99.0 doc --workspace --no-deps
 ```
 
 `pwsh -NoProfile -File contrib/check.ps1 -Test` runs the same list on any system with
-PowerShell 7. The pre-push hook in `.githooks` needs PowerShell too. If you touch a
-dependency, also run `cargo deny check`.
+PowerShell 7. The pre-push hook in `.githooks` needs PowerShell too. The fuzz line only
+compiles the targets and runs none. If you touch a dependency, also run
+`cargo deny check`.
 
 ## Documents and changelog
 
@@ -172,8 +184,8 @@ dependency, also run `cargo deny check`.
 If players see the change only with work in eq-client, open that pull request too and
 link the two. This one is merged first, then the client moves its pin. Say here what the
 client must do, above all if a client that takes the new version without that work would
-behave worse. eq-client's `AGENTS.md` shows how to build it against your local checkout.
-Try a public API change that way before you ask for a review.
+behave worse. Before you ask for a review of a public API change, build eq-client against
+your checkout, with a `[patch]` section in its `Cargo.toml` that you do not commit.
 
 ## The pull request
 
