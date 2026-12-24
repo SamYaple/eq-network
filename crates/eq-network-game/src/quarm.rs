@@ -395,10 +395,26 @@ pub fn posture(spawn_id: u16, posture: crate::command::Posture) -> Result<Encode
 /// # Errors
 /// Refuses a state for no spawn.
 pub fn invisibility(spawn_id: u16, state: u32) -> Result<EncodedCommand> {
+    own_appearance(spawn_id, 3, state)
+}
+
+/// The player no longer sneaks (`OP_SpawnAppearance`, type 15, value 0). TAKP
+/// and Quarm end it at that and tell everybody but the player
+/// (`zone/client_packet.cpp` `Handle_OP_SpawnAppearance`).
+///
+/// # Errors
+/// Refuses it for no spawn.
+pub fn stop_sneaking(spawn_id: u16) -> Result<EncodedCommand> {
+    own_appearance(spawn_id, 15, 0)
+}
+
+/// What the client says of the player's own appearance
+/// (`SpawnAppearance_Struct`, 8 bytes): their spawn, what changed and how.
+fn own_appearance(spawn_id: u16, kind: u16, value: u32) -> Result<EncodedCommand> {
     ensure!(spawn_id != 0, "an appearance needs the player's own spawn");
     let mut body = spawn_id.to_le_bytes().to_vec();
-    body.extend_from_slice(&3u16.to_le_bytes());
-    body.extend_from_slice(&state.to_le_bytes());
+    body.extend_from_slice(&kind.to_le_bytes());
+    body.extend_from_slice(&value.to_le_bytes());
     Ok(EncodedCommand {
         opcode: ZONE_SPAWN_APPEARANCE,
         body,
