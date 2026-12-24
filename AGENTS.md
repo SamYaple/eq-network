@@ -27,10 +27,9 @@ cargo +1.99.0 test --workspace --all-targets
 Always name the toolchain, since another version has other lints. `Cargo.lock` is
 ignored on purpose: the programs that use the library own theirs.
 
-Never connect a client to a public server on your own, not even to test a change. It is
-done at the user's own risk: ask first, and only with their yes and while they are there.
-Otherwise use a server you run yourself, such as a local EQEmu, or say that the change
-was not tried live.
+Testing on a public server is at the user's own risk. Never connect a client to one by
+yourself: ask your user first, and do it only with their yes. Otherwise use a server you
+run yourself, such as a local EQEmu, or say that the change was not tried live.
 
 ## Where a change goes
 
