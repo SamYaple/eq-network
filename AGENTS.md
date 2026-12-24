@@ -9,11 +9,8 @@ purpose and say so, with a test that catches the change being undone.
 
 ## Before you start
 
-- Look through the open pull requests and issues for the same work.
-- A fix with a clear cause can go straight to a pull request. Open an issue
-  first for a breaking change to the public API, a new dependency, a new feature
-  the session offers, or a change across many modules, unless a maintainer asked
-  for it.
+- Look through the open pull requests for the same work. You need no issue: open a pull
+  request.
 - Several programs build on this library, [eq-client](https://github.com/eq-p99-tools/eq-client)
   among them. It knows no engine and no user interface, and does not store
   credentials.
@@ -30,9 +27,10 @@ cargo +1.99.0 test --workspace --all-targets
 Always name the toolchain, since another version has other lints. `Cargo.lock` is
 ignored on purpose: the programs that use the library own theirs.
 
-Do not connect an agent-driven or scripted client to a public server to test a
-change. Use a server you run yourself, such as a local EQEmu, and otherwise say
-that the change was not tried live.
+Never connect a client to a public server on your own, not even to test a change. It is
+done at the user's own risk: ask first, and only with their yes and while they are there.
+Otherwise use a server you run yourself, such as a local EQEmu, or say that the change
+was not tried live.
 
 ## Where a change goes
 
@@ -215,8 +213,8 @@ push the change to the same branch, and correct the description if it no longer 
   `eq-clip`. Read a new clip yourself before you commit it.
 - Account, character and other players' names, chat, passwords, tokens or addresses.
 - Files or text of the game.
-- Code copied from an EverQuest server, or decompiled code. EQEmu and its relatives are
-  GPL and this library is MIT: read how they behave, then write your own.
+- Code copied from any other project, whatever its license, or decompiled code. Read how
+  it behaves, then write your own. Using a project as a dependency is fine.
 - Details of a server's login protection or cheat detection, or ways round them. Report a
   vulnerability as [SECURITY.md](SECURITY.md) says.
 - Your own machine's paths, or links to agent sessions and chats, also in commit messages.
