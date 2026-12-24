@@ -1,4 +1,4 @@
-use super::super::{feature::testing, ClientEvent};
+use super::super::{feature::testing, waiting, ClientEvent};
 use super::*;
 use eq_network_game::group;
 use eq_network_game::stamp::Stamp;
@@ -339,7 +339,7 @@ fn native_second_offers_preserve_consent_and_same_inviter_replacement_gets_a_new
     assert_eq!(answered[0].opcode, 0x42c9);
     assert!(groups.invitation.is_none());
     assert!(groups.group.is_none(), "submission is not membership");
-    assert!(groups.joining);
+    assert!(groups.joining.is_active());
     assert_eq!(sent(&mut groups, &mut world, &accept), []);
     let while_joining = native_offer(&mut groups, &mut world, 0x1b48, "Other");
     while_joining.result.unwrap();
@@ -353,12 +353,69 @@ fn native_second_offers_preserve_consent_and_same_inviter_replacement_gets_a_new
             members: vec!["Leader".into(), "Tester".into(), "leader".into()],
         },
     );
-    assert!(!groups.joining);
+    assert!(!groups.joining.is_active());
     assert_eq!(groups.group.as_ref().unwrap().members, ["Leader"]);
     let grouped = native_offer(&mut groups, &mut world, 0x1b48, "Other");
     grouped.result.unwrap();
     assert_eq!(grouped.sent[0].body[128], 2);
     assert!(groups.invitation.is_none());
+}
+
+#[test]
+fn an_accepted_invitation_that_comes_to_nothing_makes_way_for_another() {
+    let limit = waiting::limit(WaitedRequest::GroupJoin);
+    for requests in [GroupRequests::Stock, GroupRequests::Native] {
+        let mut groups = Groups::new(requests);
+        let mut world = World::new(5);
+        native_offer(&mut groups, &mut world, 0x1b48, "Leader")
+            .result
+            .unwrap();
+        let accept = consent(&groups, true);
+        let accepted = Instant::now();
+        let answered = testing::run(|out| {
+            out.now = accepted;
+            groups.handle(&accept, &mut world, out)
+        });
+        assert_eq!(answered.sent.len(), 1);
+        // The server may yet say what came of it, but not for ever.
+        for (after, gaps) in [(limit / 2, vec![]), (limit, vec!["unanswered"])] {
+            let turn = testing::run(|out| groups.tick(accepted + after, &mut world, out));
+            turn.result.unwrap();
+            assert_eq!(testing::gaps(&turn.events), gaps);
+            native_offer(&mut groups, &mut world, 0x1b48, "Other")
+                .result
+                .unwrap();
+            assert_eq!(groups.invitation.is_some(), after == limit);
+        }
+        assert_eq!(groups.invitation.as_ref().unwrap().inviter, "Other");
+        // A late answer still puts the player in the first group.
+        hear(
+            &mut groups,
+            &mut world,
+            GroupUpdate::Members {
+                leader: "Leader".into(),
+                members: vec!["Leader".into(), "Tester".into()],
+            },
+        );
+        assert_eq!(groups.group.as_ref().unwrap().members, ["Leader"]);
+        assert!(groups.invitation.is_none());
+    }
+}
+
+#[test]
+fn an_accepted_invitation_holds_nothing_back_in_the_next_zone() {
+    let mut groups = Groups::new(GroupRequests::Native);
+    let mut world = World::new(5);
+    native_offer(&mut groups, &mut world, 0x1b48, "Leader")
+        .result
+        .unwrap();
+    let accept = consent(&groups, true);
+    assert_eq!(sent(&mut groups, &mut world, &accept).len(), 1);
+    groups.connection_ended(&mut world);
+    native_offer(&mut groups, &mut world, 0x1b48, "Other")
+        .result
+        .unwrap();
+    assert_eq!(groups.invitation.unwrap().inviter, "Other");
 }
 
 #[test]
@@ -470,7 +527,7 @@ fn failed_answers_retain_consent_without_claiming_membership_or_retrying() {
         assert!(failed.result.is_err());
         assert!(failed.events.is_empty());
         assert_eq!(groups.invitation.as_ref().unwrap().id, before);
-        assert!(!groups.joining);
+        assert!(!groups.joining.is_active());
         assert!(groups.group.is_none());
         let idle = testing::run(|out| groups.tick(std::time::Instant::now(), &mut world, out));
         idle.result.unwrap();
