@@ -339,7 +339,7 @@ fn native_second_offers_preserve_consent_and_same_inviter_replacement_gets_a_new
     assert_eq!(answered[0].opcode, 0x42c9);
     assert!(groups.invitation.is_none());
     assert!(groups.group.is_none(), "submission is not membership");
-    assert!(groups.joining);
+    assert!(groups.joining.is_some());
     assert_eq!(sent(&mut groups, &mut world, &accept), []);
     let while_joining = native_offer(&mut groups, &mut world, 0x1b48, "Other");
     while_joining.result.unwrap();
@@ -353,12 +353,37 @@ fn native_second_offers_preserve_consent_and_same_inviter_replacement_gets_a_new
             members: vec!["Leader".into(), "Tester".into(), "leader".into()],
         },
     );
-    assert!(!groups.joining);
+    assert!(groups.joining.is_none());
     assert_eq!(groups.group.as_ref().unwrap().members, ["Leader"]);
     let grouped = native_offer(&mut groups, &mut world, 0x1b48, "Other");
     grouped.result.unwrap();
     assert_eq!(grouped.sent[0].body[128], 2);
     assert!(groups.invitation.is_none());
+}
+
+#[test]
+fn an_accepted_invitation_that_comes_to_nothing_makes_way_for_another() {
+    for requests in [GroupRequests::Stock, GroupRequests::Native] {
+        let mut groups = Groups::new(requests);
+        let mut world = World::new(5);
+        native_offer(&mut groups, &mut world, 0x1b48, "Leader")
+            .result
+            .unwrap();
+        let accept = consent(&groups, true);
+        assert_eq!(sent(&mut groups, &mut world, &accept).len(), 1);
+        let accepted = groups.joining.unwrap();
+        // The server may yet say what came of it, but not for ever.
+        for (after, offered) in [(JOINING / 2, false), (JOINING, true)] {
+            testing::run(|out| groups.tick(accepted + after, &mut world, out))
+                .result
+                .unwrap();
+            native_offer(&mut groups, &mut world, 0x1b48, "Other")
+                .result
+                .unwrap();
+            assert_eq!(groups.invitation.is_some(), offered);
+        }
+        assert_eq!(groups.invitation.unwrap().inviter, "Other");
+    }
 }
 
 #[test]
@@ -470,7 +495,7 @@ fn failed_answers_retain_consent_without_claiming_membership_or_retrying() {
         assert!(failed.result.is_err());
         assert!(failed.events.is_empty());
         assert_eq!(groups.invitation.as_ref().unwrap().id, before);
-        assert!(!groups.joining);
+        assert!(groups.joining.is_none());
         assert!(groups.group.is_none());
         let idle = testing::run(|out| groups.tick(std::time::Instant::now(), &mut world, out));
         idle.result.unwrap();

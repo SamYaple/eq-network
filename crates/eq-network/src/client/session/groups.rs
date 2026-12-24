@@ -16,7 +16,7 @@ use eq_network_game::{
     request::Request,
     world::WorldEvent,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// What lets this feature, and no other, write its part of the shared world.
 pub(super) struct Owner(());
@@ -29,6 +29,10 @@ const NOT_THE_LEADER: u32 = 12267;
 const YOURSELF: u32 = 12270;
 const FULL: u32 = 12275;
 const OTHERS: usize = 5;
+
+/// How long an accepted invitation keeps others back while the server has not
+/// said what came of it. It need not say anything, as when the inviter has left.
+const JOINING: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Group {
@@ -69,7 +73,8 @@ pub(super) struct Groups {
     requests: GroupRequests,
     invitation: Option<Invitation>,
     next_generation: u64,
-    joining: bool,
+    /// When the player accepted an invitation whose outcome is still unknown.
+    joining: Option<Instant>,
     rejected: Option<(String, InvitationRefusal)>,
     group: Option<Group>,
     membership_known: bool,
@@ -89,7 +94,7 @@ impl Groups {
             requests,
             invitation: None,
             next_generation: 0,
-            joining: false,
+            joining: None,
             rejected: None,
             group: None,
             membership_known: false,
@@ -150,7 +155,7 @@ impl Groups {
                 && !inviter.is_empty()
                 && self.invitation.is_none()
                 && self.group.is_none()
-                && !self.joining =>
+                && self.joining.is_none() =>
             {
                 self.invitation = Some(Invitation {
                     inviter: inviter.clone(),
@@ -179,7 +184,7 @@ impl Groups {
                 self.membership_known = true;
                 self.group = None;
                 self.invitation = None;
-                self.joining = false;
+                self.joining = None;
             }
             GroupUpdate::Left { member } => {
                 if let Some(group) = self.group.as_mut() {
@@ -198,7 +203,7 @@ impl Groups {
             GroupUpdate::Members { leader, members } => {
                 self.membership_known = true;
                 self.group = Group::listed(leader, members, player);
-                self.joining = false;
+                self.joining = None;
                 self.invitation = None;
             }
             GroupUpdate::Leader { name } => {
@@ -209,14 +214,14 @@ impl Groups {
             GroupUpdate::Disbanded => {
                 self.membership_known = true;
                 self.group = None;
-                self.joining = false;
+                self.joining = None;
                 self.invitation = None;
             }
             _ => {}
         }
         if self.group.is_some() {
             self.invitation = None;
-            self.joining = false;
+            self.joining = None;
         }
     }
 
@@ -245,7 +250,7 @@ impl Groups {
         // consumes consent once, while the outcome remains unknown.
         out.request(&request)?;
         self.invitation = None;
-        self.joining = accept;
+        self.joining = accept.then_some(out.now);
         let sent = if accept {
             GroupUpdate::Following { inviter }
         } else {
@@ -295,7 +300,7 @@ impl Feature for Groups {
         }
         let refusal = if self.invitation.is_some() {
             Some(InvitationRefusal::Waiting)
-        } else if self.group.is_some() || self.joining {
+        } else if self.group.is_some() || self.joining.is_some() {
             Some(InvitationRefusal::Unavailable)
         } else {
             None
@@ -340,7 +345,8 @@ impl Feature for Groups {
                     return Err(Refused::because(reason).officially(string_id).into());
                 }
                 if self.native()
-                    && (self.joining || self.group.as_ref().is_some_and(|g| g.leader.is_none()))
+                    && (self.joining.is_some()
+                        || self.group.as_ref().is_some_and(|g| g.leader.is_none()))
                 {
                     return Err(
                         Refused::because("Group leadership has not been reported yet.").into(),
@@ -462,6 +468,12 @@ impl Feature for Groups {
         Ok(())
     }
 
+    fn tick(&mut self, now: Instant, _world: &mut World, _out: &mut Out<'_, '_>) -> Result<()> {
+        self.joining
+            .take_if(|accepted| now.saturating_duration_since(*accepted) >= JOINING);
+        Ok(())
+    }
+
     fn connection_ended(&mut self, world: &mut World) {
         *world.grouped.write(&OWNER) = false;
         world.trade_group.write(&OWNER).clear();
@@ -470,7 +482,7 @@ impl Feature for Groups {
         self.group = None;
         self.membership_known = false;
         self.staged.clear();
-        self.joining = false;
+        self.joining = None;
     }
 }
 
