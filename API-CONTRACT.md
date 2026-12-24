@@ -346,6 +346,10 @@ The limit on `Ask` is a deliberate departure: the Titanium program holds
 spells, items and more until the answer comes, however long that takes. What the
 session holds before the limit is unchanged.
 
+So is the limit on `GroupJoin`. After a join that came to nothing, the Titanium
+program seems to refuse other invitations until the server reports a change in the
+player's group. A limited search found no time limit in it.
+
 Use `Instant` for elapsed time and command age, wall time for log records.
 Transport/event callbacks must return promptly. Ordered inventory and lifecycle
 events cannot be silently dropped; a callback error is a session failure, not a

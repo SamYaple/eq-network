@@ -222,10 +222,15 @@ const fn rules(request: WaitedRequest) -> Rules {
         // A player who got into the group is told its members. Nothing comes
         // when it has filled up meanwhile (`EQEmu`'s `Client::GroupFollow`,
         // TAKP's `Client::Handle_OP_GroupFollow`), nor on `EQEmu` when the
-        // inviter has logged out (`Client::Handle_OP_GroupFollow2`). The
-        // Titanium program refuses other invitations meanwhile (0x49d654) and
-        // forgets this one once the player is in a group (0x458c07). What
-        // else ends its wait is not known yet: the limit is a choice.
+        // inviter has logged out (`Client::Handle_OP_GroupFollow2`).
+        //
+        // The Titanium program seems to stay stuck then. It notes the
+        // inviter's name when the player accepts (0x49d816), and refuses
+        // others as already grouped while it has one (0x49d6c6). Group
+        // updates 5 and 6 (0x4587e2), the player's own leaving (0x458913) and
+        // some new profiles (0x4b9463) clear the name. No time limit was
+        // found, in a limited search. This one is a deliberate departure from
+        // it, and the 10 seconds are our choice.
         WaitedRequest::GroupJoin => Rules {
             whom: "the server about that group",
             limit: seconds(10),
