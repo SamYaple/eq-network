@@ -2645,12 +2645,14 @@ fn the_admission_tells_the_zone_then_its_sky_then_its_description() {
 
 /// Admits the player, spawn 7, with these features on the `EQMac` wire,
 /// the profile naming the bind point first; tells the session it knows
-/// the player's items, as the inventory feature would; hears the server
-/// put the player at -11 HP; and asks, as a host would, that the player
-/// bled out. Then the session hears its own news, and the death pause
-/// of a dead player runs out.
+/// the player's items, as the inventory feature would, one of them worn and
+/// adding `worn` HP; hears the server take the player's last points, down to
+/// -11 HP; and asks, as a host would, that the player bled out. Then the
+/// session hears its own news, and the death pause of a dead player runs
+/// out.
 fn bleed_out(
     mut features: Features,
+    worn: i32,
 ) -> (
     World,
     crate::client::session::feature::testing::Outcome<Result<()>>,
@@ -2680,17 +2682,21 @@ fn bleed_out(
             true
         )?
         .is_none());
-        admit(testing::player(7), &zone, &mut features, &mut world, out)?;
+        let mut player = testing::player(7);
+        (player.race, player.class) = (1, Some(1));
+        admit(player, &zone, &mut features, &mut world, out)?;
         let mut inventory = Inventory::default();
-        inventory.apply(InventoryUpdate::Snapshot(Vec::new()));
+        inventory.apply(InventoryUpdate::Snapshot(vec![testing::worn_item(1, worn)]));
         *world.inventory = inventory.into();
-        let report = Message::Event(WorldEvent::HitPoints {
-            spawn_id: 7,
-            current: -11,
-            maximum: 100,
-            items: ItemHitPoints::LeftOutOfCurrent,
-        });
-        assert!(hear(vec![report], &mut features, &mut world, out, true)?.is_none());
+        for current in [-10, -11] {
+            let report = Message::Event(WorldEvent::HitPoints {
+                spawn_id: 7,
+                current,
+                maximum: 100,
+                items: ItemHitPoints::LeftOutOfCurrent,
+            });
+            assert!(hear(vec![report], &mut features, &mut world, out, true)?.is_none());
+        }
         let bled_out = ClientCommand::Vitals(
             Stamp {
                 session_id: 5,
@@ -2733,7 +2739,7 @@ fn a_bleed_out_report_is_the_players_death_to_every_feature_and_the_host() {
         server_filters_at_once: false,
         gameplay_departures: false,
     };
-    let (world, outcome) = bleed_out(features);
+    let (world, outcome) = bleed_out(features, 0);
     outcome.result.unwrap();
     // Transfers heard the death the session made happen, and once the
     // death pause was over, the player asked their way home.
@@ -2755,26 +2761,30 @@ fn a_bleed_out_report_is_the_players_death_to_every_feature_and_the_host() {
 }
 
 #[test]
-fn takp_takes_no_bleed_out_report_until_it_counts_what_the_items_add() {
-    let (world, outcome) = bleed_out(Features::new(
-        servers::server_type(crate::client::ServerProtocol::Takp),
-        "Tester",
-        eq_network_game::food::AutoEat::default(),
-    ));
-    outcome.result.unwrap();
-    // Knowing the items is not enough: TAKP's -11 leaves out what they
-    // add, so the player may well be alive. The host heard no threshold,
-    // so it asks for nothing.
-    assert_eq!(outcome.sent, []);
-    assert!(!world.lifecycle.is_dead());
-    assert!(!outcome.events.iter().any(|event| matches!(
-        event,
-        ClientEvent::World(crate::world::WorldEvent::DeathThreshold(_))
-    )));
-    assert!(outcome.events.iter().any(|event| matches!(
-        event,
-        ClientEvent::Diagnostic(said) if said.contains("cannot count")
-    )));
+fn takp_takes_a_bleed_out_report_only_with_what_the_items_add() {
+    // TAKP's -11 leaves out what the items add: with one HP from them the
+    // player lives. The host heard the threshold, so that it can ask.
+    for (worn, dead) in [(1, false), (0, true)] {
+        let (world, outcome) = bleed_out(
+            Features::new(
+                servers::server_type(crate::client::ServerProtocol::Takp),
+                "Tester",
+                eq_network_game::food::AutoEat::default(),
+            ),
+            worn,
+        );
+        outcome.result.unwrap();
+        assert_eq!(world.lifecycle.is_dead(), dead, "{worn}");
+        let reports = outcome
+            .sent
+            .iter()
+            .filter(|packet| packet.opcode == eq_network_game::quarm::ZONE_DEATH);
+        assert_eq!(reports.count(), usize::from(dead), "{worn}");
+        assert!(outcome.events.iter().any(|event| matches!(
+            event,
+            ClientEvent::World(crate::world::WorldEvent::DeathThreshold(-11))
+        )));
+    }
 }
 
 #[test]

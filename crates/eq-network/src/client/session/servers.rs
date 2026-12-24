@@ -20,7 +20,7 @@ use anyhow::Result;
 use super::{
     abilities::Abilities,
     bandolier::{Bandolier, Offered},
-    bleeding::{BleedingOut, ItemCount},
+    bleeding::{takp_items, BleedingOut, ItemCount},
     buffs::Buffs,
     camp::Camp,
     casting::Casting,
@@ -2279,17 +2279,11 @@ impl ServerType for Takp {
     /// where it waits for the client's own report, as the official client
     /// sends.
     ///
-    /// There is no count of what the player's items add yet, so the session
-    /// holds every report back and names no threshold. TAKP adds more than
-    /// the items' own HP: their worn effects, the first food the player
-    /// carries, and for a GM the items below the level they ask for
-    /// (`zone/bonuses.cpp` `Client::CalcItemBonuses`, `AddItemBonuses`,
-    /// `CalcEdibleBonuses`). Its count comes with the `EQMac` inventory,
-    /// checked live against the server's HP; knowing the items alone opens
-    /// nothing.
+    /// The count of what the player's items add was checked live against
+    /// the server's HP.
     fn bleeding_out(&self, _setup: &Setup<'_>) -> Provided {
         let threshold = self.rules().own_death_report.value?;
-        offer(shared::bleeding_out(threshold, None))
+        offer(shared::bleeding_out(threshold, Some(takp_items)))
     }
 
     fn targeting(&self, _setup: &Setup<'_>) -> Provided {

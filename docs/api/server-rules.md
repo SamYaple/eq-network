@@ -225,7 +225,7 @@ or guessed and not checked on this one. "Not used" marks one nothing asks for th
 | `luclin_port_begins` | server source | Mob::DoCastSpell reports them as 2935 |
 | `buff_cancel` | server source | Client::Handle_OP_Buff |
 | `skill_training` | server source | Client::OPGMTraining and Client::OPGMTrainSkill |
-| `own_death_report` | server source | zone/attack.cpp Mob::HasDied takes below -10 as dead; no report goes out yet |
+| `own_death_report` | server source | zone/attack.cpp Mob::HasDied takes below -10 as dead, Client::Handle_OP_Death the report |
 | `corpse_consent` | server source | Client::Handle_OP_Consent |
 | `corpse_drop` | server source | the server has no such request |
 | `corpse_summon_pace` | assumed | this client's own pace (6.591c) |

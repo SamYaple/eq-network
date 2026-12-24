@@ -1119,6 +1119,22 @@ pub(super) mod testing {
         }
     }
 
+    /// An item in this inventory slot that anyone can wear, adding these HP.
+    pub(in crate::client::session) fn worn_item(
+        slot: i32,
+        hit_points: i32,
+    ) -> eq_network_game::inventory::InventoryItem {
+        let mut item = item(slot);
+        item.details.slots = 0x003f_fffe;
+        item.details.classes = 0x7fff;
+        item.details.races = 0x3fff;
+        item.details.bonuses = Some(eq_network_game::items::ItemBonuses {
+            hit_points,
+            ..Default::default()
+        });
+        item
+    }
+
     /// An admitted player with this spawn ID, standing at the origin.
     pub(in crate::client::session) fn player(spawn_id: u16) -> eq_network_game::world::PlayerState {
         let mut spawn = vec![0; 385];
