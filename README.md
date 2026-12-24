@@ -370,8 +370,8 @@ this codec. This source and synthetic-test evidence is not a live creation check
 - Legacy DES-CBC exists only for wire compatibility and provides no modern
   confidentiality or integrity.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the required checks and extension
-guidelines.
+Before you send a change, read [AGENTS.md](AGENTS.md), also if a coding agent
+writes it for you. [CONTRIBUTING.md](CONTRIBUTING.md) has the details of the checks.
 
 ## Publishing
 
