@@ -1,5 +1,5 @@
 use crate::inbox::{Arrival, Inbox, Waker};
-use crate::socket::{read, timed_out};
+use crate::socket::{read, send, timed_out};
 use crate::{clock, combined};
 use anyhow::{bail, ensure, Result};
 use std::{
@@ -326,7 +326,7 @@ impl Session {
                 "UDP session negotiation timed out"
             );
             if last_send.is_none_or(|sent| sent.elapsed() >= Duration::from_secs(1)) {
-                socket.send(&request)?;
+                send(&socket, &request)?;
                 last_send = Some(Instant::now());
             }
             let n = match read(&socket, &mut buffer) {
@@ -339,7 +339,7 @@ impl Session {
             }
             let session = Self::negotiated(socket, id, &buffer[..n], 1 + u64::from(echo_response))?;
             if echo_response {
-                session.socket.send(&buffer[..n])?;
+                send(&session.socket, &buffer[..n])?;
             }
             return Ok(session);
         }
@@ -550,7 +550,7 @@ impl Session {
     }
 
     fn control(&self, opcode: u16, body: &[u8]) -> Result<()> {
-        self.socket.send(&self.datagram(opcode, body))?;
+        send(&self.socket, &self.datagram(opcode, body))?;
         self.sent_count.set(self.sent_count.get() + 1);
         Ok(())
     }
@@ -617,7 +617,7 @@ impl Session {
             packet.len() <= self.max_datagram,
             "unreliable packet exceeds datagram limit"
         );
-        self.socket.send(&packet)?;
+        send(&self.socket, &packet)?;
         self.sent_count.set(self.sent_count.get() + 1);
         Ok(())
     }
@@ -633,7 +633,7 @@ impl Session {
         let mut framed = sequence.to_be_bytes().to_vec();
         framed.extend_from_slice(body);
         let packet = self.datagram(opcode, &framed);
-        self.socket.send(&packet)?;
+        send(&self.socket, &packet)?;
         self.sent_count.set(self.sent_count.get() + 1);
         let sent = clock::now();
         self.pending.push_back(Pending {
@@ -694,7 +694,7 @@ impl Session {
                     self.timeouts.retry_allowed(pending, now),
                     "server did not acknowledge a reliable packet"
                 );
-                self.socket.send(&pending.packet)?;
+                send(&self.socket, &pending.packet)?;
                 self.sent_count.set(self.sent_count.get() + 1);
                 pending.sent = now;
                 pending.attempts += 1;

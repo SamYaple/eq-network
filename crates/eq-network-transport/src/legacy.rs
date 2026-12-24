@@ -3,7 +3,7 @@
 use crate::clock;
 use crate::inbox::{Arrival, Inbox, Waker};
 use crate::modern::Application;
-use crate::socket::{read, timed_out};
+use crate::socket::{read, send, timed_out};
 use anyhow::{bail, ensure, Context, Result};
 use std::{
     collections::{HashMap, VecDeque},
@@ -235,7 +235,7 @@ impl OldSession {
             header_a |= A_ASQ;
         }
         let wire = self.frame(header_a, Some(arq), fragment, opcode, body, include_asq);
-        self.socket.send(&wire)?;
+        send(&self.socket, &wire)?;
         let now = clock::now();
         self.pending.push_back(Pending {
             arq,
@@ -349,7 +349,7 @@ impl OldSession {
         for pending in &mut self.pending {
             if clock::since(pending.sent) >= Duration::from_secs(3) {
                 ensure!(pending.attempts < 10, "server did not acknowledge a packet");
-                self.socket.send(&pending.wire)?;
+                send(&self.socket, &pending.wire)?;
                 pending.sent = clock::now();
                 pending.attempts += 1;
             }
@@ -391,7 +391,7 @@ impl OldSession {
 
     fn send_ack(&mut self) -> Result<()> {
         let wire = self.frame(0, None, None, None, &[], false);
-        self.socket.send(&wire)?;
+        send(&self.socket, &wire)?;
         Ok(())
     }
 
@@ -570,7 +570,7 @@ impl OldSession {
                 &[],
                 false,
             );
-            self.socket.send(&wire)?;
+            send(&self.socket, &wire)?;
             self.state = State::Ended;
         }
         Ok(())
