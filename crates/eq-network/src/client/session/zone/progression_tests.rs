@@ -1,4 +1,4 @@
-//! P99 progression authority through the real zone event and command loops.
+//! Progression and zone changes through the real zone event and command loops.
 use super::super::feature::testing;
 use super::*;
 use crate::client::ServerProtocol;
@@ -581,5 +581,311 @@ fn eqemu_late_language_rise_pays_once_from_a_balance_that_stayed_known() {
             visit.packet(0x6a93, &rise).result.unwrap();
             assert_eq!(left(&visit), coins.total_copper() - cost);
         }
+    }
+}
+
+// Titanium temporarily listens for the zone answer while changing zones.
+// Test both orders through the normal zone session, one packet at a time.
+fn first_transfer(visit: &mut Visit, bind_first: bool) -> ZoneOffer {
+    use eq_network_game::zoning::{self, MOVE_OPCODE, TO_BIND_OPCODE};
+    let mut movement = [0u8; 24];
+    movement[0] = 8;
+    movement[20] = 4;
+    let mut bind = [0u8; 21];
+    bind[0] = 9;
+    let mut death = [0u8; 32];
+    death[0] = 7;
+    death[8] = 7;
+    death[20] = 9;
+    let request = (MOVE_OPCODE, movement.as_slice());
+    let home = (TO_BIND_OPCODE, bind.as_slice());
+    let died = (0x6160, death.as_slice());
+    let (first, packets) = if bind_first {
+        (home, [died, home, request])
+    } else {
+        (request, [request, died, home])
+    };
+    let offer = zoning::offer(first.0, first.1).unwrap();
+    let mut seen = Vec::new();
+    for (opcode, body) in packets {
+        let output = visit.packet(opcode, body);
+        assert!(output.result.unwrap().is_none());
+        assert_eq!(output.unreliable, []);
+        if opcode == first.0 {
+            let [packet] = output.sent.as_slice() else {
+                panic!("expected exactly one zone request");
+            };
+            let expected = offer.response("Tester").unwrap();
+            assert_eq!(packet.opcode, expected.opcode);
+            assert_eq!(packet.body, expected.body);
+        } else {
+            assert_eq!(output.sent, []);
+        }
+        for event in output.events {
+            match event {
+                ClientEvent::World(WorldEvent::ZoneTransfer(sent)) => {
+                    assert_eq!(sent, offer);
+                    seen.push("transfer");
+                }
+                ClientEvent::World(WorldEvent::Death(_)) => seen.push("death"),
+                ClientEvent::World(WorldEvent::SameZoneRelocated(_)) => panic!("unexpected move"),
+                _ => {}
+            }
+        }
+    }
+    if bind_first {
+        assert_eq!(seen, ["death", "transfer"]);
+    } else {
+        assert_eq!(seen, ["transfer", "death"]);
+    }
+    assert!(visit.world.lifecycle.blocks_motion());
+    assert!(visit.world.lifecycle.is_dead());
+    assert_eq!(visit.world.lifecycle.pending(), Some(&offer));
+    offer
+}
+
+#[test]
+fn a_zone_move_and_death_together_wait_for_one_answer_in_either_order() {
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        for bind_first in [false, true] {
+            let mut visit = Visit::on(protocol);
+            first_transfer(&mut visit, bind_first);
+            // The server can choose a destination other than either offer.
+            let answer = Message::ZoneAnswer(ZoneAnswer {
+                character: "Tester".into(),
+                zone_id: 12,
+                instance_id: 3,
+                position: None,
+                success: 1,
+            });
+            let approved = visit.news(vec![answer]);
+            assert!(approved.result.unwrap().is_none());
+            assert_eq!(visit.world.lifecycle.departing_to(), Some((12, 3)));
+            assert!(visit.world.lifecycle.blocks_motion());
+        }
+    }
+}
+
+#[test]
+fn a_refusal_after_overlapping_zone_offers_keeps_death_and_does_not_retry() {
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        for bind_first in [false, true] {
+            let mut visit = Visit::on(protocol);
+            let offer = first_transfer(&mut visit, bind_first);
+            let refused = visit.news(vec![Message::ZoneAnswer(ZoneAnswer {
+                character: "Tester".into(),
+                zone_id: offer.zone_id,
+                instance_id: 0,
+                position: None,
+                success: -2,
+            })]);
+            assert!(refused.result.unwrap().is_none());
+            assert_eq!(refused.sent, []);
+            assert!(visit.world.lifecycle.pending().is_none());
+            assert!(visit.world.lifecycle.is_dead());
+            assert!(visit.world.lifecycle.blocks_motion());
+        }
+    }
+}
+
+#[test]
+fn a_second_offer_cannot_move_the_player_locally_until_the_first_is_answered() {
+    use eq_network_game::zoning::MOVE_OPCODE;
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        let mut visit = Visit::on(protocol);
+        let mut body = [0; 24];
+        body[0] = 8;
+        let first = visit.packet(MOVE_OPCODE, &body);
+        assert!(first.result.unwrap().is_none());
+        assert_eq!(first.sent.len(), 1);
+        let pending = visit.world.lifecycle.pending().unwrap().clone();
+        for zone in [8, 4] {
+            body[0] = zone;
+            let later = visit.packet(MOVE_OPCODE, &body);
+            assert!(later.result.unwrap().is_none());
+            assert_eq!(later.sent, []);
+            assert!(!later.events.iter().any(|event| matches!(
+                event,
+                ClientEvent::World(WorldEvent::ZoneTransfer(_) | WorldEvent::SameZoneRelocated(_))
+            )));
+            assert_eq!(visit.world.lifecycle.pending(), Some(&pending));
+        }
+        let denied = visit.news(vec![Message::ZoneAnswer(ZoneAnswer {
+            character: "Tester".into(),
+            zone_id: 8,
+            instance_id: 0,
+            position: None,
+            success: -2,
+        })]);
+        assert!(denied.result.unwrap().is_none());
+        assert!(!visit.world.lifecycle.blocks_motion());
+        assert!(visit.world.lifecycle.pending().is_none());
+        body[0] = 9;
+        let fresh = visit.packet(MOVE_OPCODE, &body);
+        assert!(fresh.result.unwrap().is_none());
+        assert_eq!(fresh.sent.len(), 1);
+        assert_eq!(visit.world.lifecycle.pending().unwrap().zone_id, 9);
+    }
+}
+
+#[test]
+fn another_offer_does_not_renew_the_zone_deadline_or_change_mac_handling() {
+    for protocol in [
+        ServerProtocol::EqEmu,
+        ServerProtocol::Project1999,
+        ServerProtocol::Quarm,
+        ServerProtocol::Takp,
+    ] {
+        let mut visit = Visit::on(protocol);
+        let mut offer = ZoneOffer {
+            zone_id: 8,
+            instance_id: 0,
+            position: Position::default(),
+            reason: 4,
+            to_bind: false,
+            solicited: true,
+        };
+        let start = Instant::now();
+        let mut receive = |offer: &ZoneOffer, after| {
+            testing::run_on(servers::server_type(protocol).wire(), |out| {
+                out.now = start + Duration::from_secs(after);
+                hear(
+                    vec![Message::ZoneOffer(offer.clone())],
+                    &mut visit.features,
+                    &mut visit.world,
+                    out,
+                    true,
+                )
+            })
+        };
+        let first = receive(&offer, 0);
+        assert!(first.result.unwrap().is_none());
+        assert_eq!(first.sent.len(), 1);
+        offer.zone_id = 9;
+        let later = receive(&offer, 44);
+        if matches!(protocol, ServerProtocol::Quarm | ServerProtocol::Takp) {
+            assert!(
+                matches!(later.result, Err(error) if error.to_string() == "conflicting zone transfer offer")
+            );
+        } else {
+            assert!(later.result.unwrap().is_none());
+        }
+        assert_eq!(later.sent, []);
+        let state = &visit.world.lifecycle;
+        assert_eq!(state.pending().unwrap().zone_id, 8);
+        assert!(!state.expired(start + Duration::from_secs(44)));
+        assert!(state.expired(start + Duration::from_secs(45)));
+    }
+}
+
+/// Select only the destinations, separate from outbound packet diagnostics.
+fn destinations(events: &[ClientEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ClientEvent::Diagnostic(text)
+                if text.starts_with("Zoning: offer ") || text.starts_with("Zoning: answer ") =>
+            {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_bind_offer_logs_its_destination_even_when_an_earlier_move_still_waits() {
+    use eq_network_game::zoning::{MOVE_OPCODE, TO_BIND_OPCODE};
+
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        for earlier in [true, false] {
+            let mut visit = Visit::on(protocol);
+            if earlier {
+                let mut body = [0; 24];
+                body[0] = 8;
+                let moved = visit.packet(MOVE_OPCODE, &body);
+                assert!(moved.result.unwrap().is_none());
+                assert_eq!(moved.sent.len(), 1);
+            }
+            let mut bind = [0; 21];
+            bind[0] = 9;
+            bind[2] = 2;
+            bind[4..8].copy_from_slice(&(-91.5_f32).to_le_bytes());
+            bind[8..12].copy_from_slice(&23_f32.to_le_bytes());
+            bind[12..16].copy_from_slice(&6.25_f32.to_le_bytes());
+            let home = visit.packet(TO_BIND_OPCODE, &bind);
+            assert!(home.result.unwrap().is_none());
+            assert_eq!(home.sent.len(), usize::from(!earlier));
+            assert_eq!(
+                visit.world.lifecycle.pending().unwrap().zone_id,
+                if earlier { 8 } else { 9 }
+            );
+            assert_eq!(destinations(&home.events), [
+                format!("Zoning: offer kind=bind zone=9 instance=2 x=-91.5 y=23 z=6.25 skipped_pending={earlier}")
+            ]);
+        }
+    }
+}
+
+#[test]
+fn a_zone_answer_logs_the_returned_destination_without_the_character_name() {
+    use eq_network_game::zoning::CHANGE_OPCODE;
+
+    for protocol in [ServerProtocol::EqEmu, ServerProtocol::Project1999] {
+        let mut visit = Visit::on(protocol);
+        first_transfer(&mut visit, true);
+        let mut body = [0; 88];
+        body[..6].copy_from_slice(b"Tester");
+        body[64] = 12;
+        body[66] = 3;
+        body[68..72].copy_from_slice(&10_f32.to_le_bytes());
+        body[72..76].copy_from_slice(&(-2.5_f32).to_le_bytes());
+        body[76..80].copy_from_slice(&8.25_f32.to_le_bytes());
+        body[84] = 1;
+        let reply = visit.packet(CHANGE_OPCODE, &body);
+        assert!(reply.result.unwrap().is_none());
+        assert_eq!(visit.world.lifecycle.departing_to(), Some((12, 3)));
+        assert_eq!(
+            destinations(&reply.events),
+            ["Zoning: answer zone=12 instance=3 success=1 x=-2.5 y=10 z=8.25"]
+        );
+    }
+}
+
+#[test]
+fn an_answer_without_coordinates_does_not_report_the_origin() {
+    let mut visit = Visit::new();
+    first_transfer(&mut visit, false);
+    let reply = visit.news(vec![Message::ZoneAnswer(ZoneAnswer {
+        character: "Tester".into(),
+        zone_id: 8,
+        instance_id: 0,
+        position: None,
+        success: -2,
+    })]);
+    assert!(reply.result.unwrap().is_none());
+    assert_eq!(reply.sent, []);
+    assert_eq!(
+        destinations(&reply.events),
+        ["Zoning: answer zone=8 instance=0 success=-2 position=unknown"]
+    );
+}
+
+#[test]
+fn a_move_logs_its_own_coordinate_order_and_a_repeat_stays_skipped() {
+    use eq_network_game::zoning::MOVE_OPCODE;
+
+    let mut visit = Visit::new();
+    let mut body = [0; 24];
+    body[0] = 8;
+    body[4..8].copy_from_slice(&(-7.5_f32).to_le_bytes());
+    body[8..12].copy_from_slice(&20_f32.to_le_bytes());
+    for repeat in [false, true] {
+        let moved = visit.packet(MOVE_OPCODE, &body);
+        assert!(moved.result.unwrap().is_none());
+        assert_eq!(moved.sent.len(), usize::from(!repeat));
+        assert_eq!(destinations(&moved.events), [
+            format!("Zoning: offer kind=move zone=8 instance=0 x=20 y=-7.5 z=0 skipped_pending={repeat}")
+        ]);
     }
 }
