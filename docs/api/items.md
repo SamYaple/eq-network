@@ -513,7 +513,7 @@ cursor included; the session never names a bank, the cursor or a bag**,
 since an item click is never sent from a bag either. Past the choice of
 slot it is the whole item-use path of `InventoryCommand::Use`: the same
 holds (`Casting`, `Inventory`), the same checks of charges, click effect,
-level, song class and target, and the same answers
+level, class, song class and target, and the same answers
 (`inventory::InventoryAnswer::ItemUse`, then the cast's own events). A refresh on
 slot 11 answers the cast; one on the item slot (10) does not. It is refused
 in the session's words, with nothing sent, when the belt is unknown or not

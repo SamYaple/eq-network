@@ -1163,9 +1163,10 @@ impl Casting {
             .as_ref()
             .ok_or_else(|| Refused::because("Character level is unavailable"))
             .and_then(|player| {
-                world
-                    .inventory
-                    .check_item_use(request, player.level, target_available)
+                let inventory = &world.inventory;
+                let spell_id = inventory.check_item_use(request, player.level, target_available)?;
+                inventory.check_item_class(request.slot, player.class)?;
+                Ok(spell_id)
             })
             .and_then(|spell_id| {
                 let (slot, target_id) = (request.slot, request.target_id);

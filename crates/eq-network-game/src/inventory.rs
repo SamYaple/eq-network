@@ -14,7 +14,7 @@ pub use actions::{
 };
 pub use activation::{
     titanium_belt_cast, titanium_item_cast, ClickEffect, ClickKind, ItemActivation, ItemUse,
-    CAST_OPCODE, ITEM_LEVEL_LINE, ITEM_NOT_WORN_LINE, ITEM_NO_CHARGES_LINE,
+    CAST_OPCODE, ITEM_LEVEL_LINE, ITEM_NOT_ALLOWED_LINE, ITEM_NOT_WORN_LINE, ITEM_NO_CHARGES_LINE,
 };
 pub use banking::banker_in_range;
 pub use destruction::{titanium_destroy, InventoryDestroy};

@@ -5,7 +5,9 @@ use eq_network_game::inventory::InventoryCommand;
 use eq_network_game::zoning::ZoningAnswer;
 use eq_network_game::{
     food::AutoEat,
-    inventory::{ClickEffect, ClickKind, Inventory, InventorySlot, InventoryUpdate, ItemUse},
+    inventory::{
+        ClickEffect, ClickKind, Inventory, InventoryAnswer, InventorySlot, InventoryUpdate, ItemUse,
+    },
     spells::{SpellUpdate, EQMAC_BEGIN_OPCODE},
     GameDialect,
 };
@@ -50,11 +52,17 @@ impl CastStream {
     }
 
     fn click(&mut self) -> ClientCommand {
+        self.click_of(ClickKind::Expendable, 0)
+    }
+
+    /// A click on an effect of this kind, on an item for these classes.
+    fn click_of(&mut self, kind: ClickKind, classes: u32) -> ClientCommand {
         let slot = InventorySlot(22);
         let mut item = testing::item(slot.0);
+        item.details.classes = classes;
         item.activation.effect = Some(ClickEffect {
             spell_id: u32::from(REQUESTED),
-            kind: ClickKind::Expendable,
+            kind,
             required_level: 0,
             effect_level: 1,
             cast_time_ms: 3000,
@@ -183,6 +191,52 @@ fn only_takp_associates_the_stock_luclin_port_alias() {
             usize::from(protocol == ServerProtocol::Takp),
             "{protocol:?}"
         );
+    }
+}
+
+#[test]
+fn an_effect_for_other_classes_is_never_sent() {
+    for protocol in [
+        ServerProtocol::EqEmu,
+        ServerProtocol::Project1999,
+        ServerProtocol::Quarm,
+        ServerProtocol::Takp,
+    ] {
+        for (class, kind, classes, sent) in [
+            // A Shadow Knight and a mask for Clerics, then for both.
+            (Some(5), ClickKind::Click2, 0b0_0010, false),
+            (Some(5), ClickKind::Click2, 0b1_0010, true),
+            // The servers look at the classes for this kind alone.
+            (Some(5), ClickKind::Click, 0b0_0010, true),
+            (None, ClickKind::Click2, 0b0_0010, true),
+        ] {
+            let mut stream = CastStream::new(protocol, 5);
+            let mut player = testing::player(OWN);
+            player.class = class;
+            stream.world.player.admit(player);
+            let command = stream.click_of(kind, classes);
+            let outcome = testing::run_on(stream.server.wire(), |out| {
+                apply_commands_now(
+                    &[command],
+                    &mut stream.features,
+                    &mut stream.world,
+                    out,
+                    true,
+                )
+                .map(|exit| assert!(exit.is_none()))
+            });
+            outcome.result.unwrap();
+            let case = format!("{protocol:?} {class:?} {kind:?} {classes:#x}");
+            assert_eq!(!outcome.sent.is_empty(), sent, "{case}");
+            assert_eq!(stream.held(), sent, "{case}");
+            let told = outcome.events.iter().any(|event| {
+                matches!(event,
+                    ClientEvent::World(WorldEvent::InventoryAnswer(Admitted { event: InventoryAnswer::ItemUse { error: Some(error), .. }, .. }))
+                        if error == "Your class cannot use this item"
+                )
+            });
+            assert_eq!(told, !sent, "{case}");
+        }
     }
 }
 

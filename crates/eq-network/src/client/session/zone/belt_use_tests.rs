@@ -243,7 +243,8 @@ fn a_belt_cast_answers_only_to_the_belt_slot_refresh() {
 #[test]
 fn an_item_use_the_programs_item_path_refuses_names_its_line() {
     // Read R49-34 e 8: the level (0x88), then a worn-only effect not worn
-    // (0xb3), then no charges left (0xb6).
+    // (0xb3), then no charges left (0xb6). Inferred: an effect for other
+    // classes (0xb5).
     let line = |outcome: &testing::Outcome<Result<()>>| {
         assert!(cast(outcome).is_none());
         outcome.events.iter().find_map(|event| match event {
@@ -282,6 +283,17 @@ fn an_item_use_the_programs_item_path_refuses_names_its_line() {
     assert_eq!(
         line(&belt.run(Belt::use_slot(0))),
         Some(Some(eq_network_game::inventory::ITEM_NO_CHARGES_LINE))
+    );
+    let mut foreign = potion(23);
+    foreign.activation.effect.as_mut().unwrap().kind = ClickKind::Click2;
+    foreign.details.classes = 1 << 1;
+    let mut belt = Belt::new(vec![foreign]);
+    let mut warrior = testing::player(OWN);
+    warrior.class = Some(1);
+    belt.world.player.admit(warrior);
+    assert_eq!(
+        line(&belt.run(Belt::use_slot(0))),
+        Some(Some(eq_network_game::inventory::ITEM_NOT_ALLOWED_LINE))
     );
     // This library's own refusals name no line.
     let mut belt = Belt::new(Vec::new());

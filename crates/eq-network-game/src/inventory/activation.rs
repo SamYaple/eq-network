@@ -26,6 +26,10 @@ fn program_line(condition: bool, words: &str, string_id: u32) -> Result<(), Refu
 pub const ITEM_LEVEL_LINE: u32 = 0x88;
 /// Its line for a worn-only effect (type 4) on an item not worn.
 pub const ITEM_NOT_WORN_LINE: u32 = 0xb3;
+/// Its line for an item the character's race, class or deity may not use.
+/// That the program says it here is inferred: `EQEmu` says it for the
+/// clients that leave this to the server.
+pub const ITEM_NOT_ALLOWED_LINE: u32 = 0xb5;
 /// Its line for an item with no charges left (colour 0x111).
 pub const ITEM_NO_CHARGES_LINE: u32 = 0xb6;
 
@@ -215,6 +219,37 @@ impl super::Inventory {
     ) -> Result<u32, Refused> {
         Refused::unless(target_available, "Item-use target is unavailable")?;
         self.check_item_cast(request.revision, request.slot, level)
+    }
+
+    /// Checks that a player of this class (1 to 16) may use the click effect
+    /// in this slot. One of kind 5 ([`ClickKind::Click2`]) works from the
+    /// pack, but only for the item's own classes.
+    ///
+    /// `EQEmu` for a Titanium client, TAKP and Quarm record anyone else's
+    /// click as a possible hack (`ItemEffectClick2` in `zone/spells.cpp`),
+    /// so the programs are taken not to send it (inferred). They look at no
+    /// race or deity here, so neither does this. A class that is not known
+    /// is not refused.
+    ///
+    /// # Errors
+    /// Refuses an effect that is for other classes.
+    pub fn check_item_class(
+        &self,
+        slot: super::InventorySlot,
+        class: Option<u32>,
+    ) -> Result<(), Refused> {
+        let bound = self.items.get(&slot).filter(|item| {
+            let effect = item.activation.effect.as_ref();
+            effect.is_some_and(|effect| effect.kind == ClickKind::Click2)
+        });
+        let class = class.filter(|class| (1..=16).contains(class));
+        program_line(
+            bound
+                .zip(class)
+                .is_none_or(|(item, class)| item.details.classes & (1 << (class - 1)) != 0),
+            "Your class cannot use this item",
+            ITEM_NOT_ALLOWED_LINE,
+        )
     }
 
     /// Builds a Titanium item cast from the current instance, without consuming charges.
