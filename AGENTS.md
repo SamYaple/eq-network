@@ -138,8 +138,8 @@ together in the same pull request:
 
 ## Checks to run
 
-GitHub checks only the format and the dependency policy. **You run the rest**, on the
-last commit you push. Both the default build and `--all-features` count:
+GitHub checks only the format and the dependency policy, and on a first pull request not
+before a maintainer allows it. **You run the rest**, on the last commit you push. Both the default build and `--all-features` count:
 
 ```console
 cargo +1.99.0 fmt --all -- --check
