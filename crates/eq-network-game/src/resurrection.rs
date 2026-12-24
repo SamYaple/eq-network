@@ -17,9 +17,10 @@ use serde::Serialize;
 pub const OFFER_OPCODE: u16 = 0x1035;
 /// `OP_RezzAnswer`: the player's answer.
 pub const ANSWER_OPCODE: u16 = 0x6219;
-/// `EQMac`'s `OP_RezzRequest` (0x412a swapped): the offer, the same 228
-/// bytes as Titanium's (`Resurrect_Struct`, TAKP 44afcbf and Quarm fc75fcf),
-/// where the instance's place is `unused`.
+/// `EQMac`'s `OP_RezzRequest` (0x412a swapped): the offer, 228 bytes as
+/// Titanium's (`Resurrect_Struct`, TAKP 44afcbf and Quarm fc75fcf), where the
+/// instance's place is `unused`. TAKP's spell takes 16 bits instead of 32, and
+/// the corpse's name follows it at once.
 pub const EQMAC_OFFER_OPCODE: u16 = 0x2a41;
 /// `EQMac`'s `OP_RezzAnswer` (0x419b swapped): the player's answer.
 pub const EQMAC_ANSWER_OPCODE: u16 = 0x9b41;
@@ -43,6 +44,7 @@ const RECIPIENT: usize = 24;
 const CASTER_NAME: usize = 92;
 const SPELL: usize = 156;
 const CORPSE_NAME: usize = 160;
+const TAKP_CORPSE_NAME: usize = 158;
 const ACTION: usize = 224;
 /// The length of each name's field.
 const NAME: usize = 64;
@@ -81,15 +83,15 @@ fn name(body: &[u8], at: usize) -> Result<String, crate::read::Short> {
 /// Rejects a malformed offer or one missing its recipient, caster or corpse.
 pub fn titanium_offer(body: &[u8]) -> Result<ResurrectionOffer> {
     ensure!(body.len() == LENGTH, "invalid resurrection offer length");
-    record(body)
+    record(body, word(body, SPELL)?, CORPSE_NAME)
 }
 
-/// Reads a 228-byte resurrection record, whatever its answer.
-fn record(body: &[u8]) -> Result<ResurrectionOffer> {
-    ensure!(body.len() == LENGTH, "invalid resurrection record length");
+/// Reads a 228-byte resurrection record, whatever its answer, with its spell
+/// already read and the corpse's name at `corpse`.
+fn record(body: &[u8], spell_id: u32, corpse: usize) -> Result<ResurrectionOffer> {
     let recipient = name(body, RECIPIENT)?;
     let caster = name(body, CASTER_NAME)?;
-    let corpse = name(body, CORPSE_NAME)?;
+    let corpse = name(body, corpse)?;
     ensure!(
         !recipient.is_empty() && !caster.is_empty() && !corpse.is_empty(),
         "resurrection offer without a recipient, caster or corpse"
@@ -104,7 +106,7 @@ fn record(body: &[u8]) -> Result<ResurrectionOffer> {
         recipient,
         caster,
         corpse,
-        spell_id: word(body, SPELL)?,
+        spell_id,
         zone_id: half(body, ZONE)?,
         instance_id: half(body, INSTANCE)?,
         position: crate::world::Position {
@@ -179,14 +181,28 @@ fn answer(opcode: u16, offer: &ResurrectionOffer, accept: bool) -> EncodedComman
     EncodedCommand { opcode, body }
 }
 
-/// Decodes `EQMac`'s offer: Titanium's layout, with no instance.
+/// Decodes `EQMac`'s offer: Titanium's layout on Quarm and TAKP's own, both
+/// with no instance.
 ///
 /// # Errors
 /// As [`titanium_offer`].
 pub fn eqmac_offer(body: &[u8]) -> Result<ResurrectionOffer> {
+    ensure!(body.len() == LENGTH, "invalid resurrection offer length");
+    eqmac_record(body)
+}
+
+/// Reads a 228-byte resurrection record of either `EQMac` server. Where
+/// TAKP's corpse name starts, Quarm has the upper half of its 32-bit spell,
+/// which is zero for every spell there is.
+fn eqmac_record(body: &[u8]) -> Result<ResurrectionOffer> {
+    let (spell_id, corpse) = if half(body, TAKP_CORPSE_NAME)? == 0 {
+        (word(body, SPELL)?, CORPSE_NAME)
+    } else {
+        (half(body, SPELL)?.into(), TAKP_CORPSE_NAME)
+    };
     Ok(ResurrectionOffer {
         instance_id: 0,
-        ..titanium_offer(body)?
+        ..record(body, spell_id, corpse)?
     })
 }
 
@@ -204,10 +220,7 @@ pub fn eqmac_completion(body: &[u8]) -> Result<ResurrectionOffer> {
         word(body, ACTION)? == 1,
         "resurrection completion without an accepted answer"
     );
-    Ok(ResurrectionOffer {
-        instance_id: 0,
-        ..record(body)?
-    })
+    eqmac_record(body)
 }
 
 /// Decodes a Titanium resurrection packet from the server: an offer; None
@@ -277,6 +290,34 @@ mod tests {
         body
     }
 
+    /// [`eqmac_offer_body`] as TAKP lays it out: a 16-bit spell with the
+    /// corpse's name right behind it.
+    fn takp_offer_body() -> Vec<u8> {
+        let mut body = eqmac_offer_body();
+        body[SPELL + 2..ACTION].fill(0);
+        body[TAKP_CORPSE_NAME..TAKP_CORPSE_NAME + 17].copy_from_slice(b"Example's corpse0");
+        body
+    }
+
+    #[test]
+    fn both_eqmac_servers_offers_name_the_spell_and_the_corpse() {
+        for body in [eqmac_offer_body(), takp_offer_body()] {
+            let offer = eqmac_offer(&body).unwrap();
+            assert_eq!(
+                (offer.spell_id, offer.corpse.as_str(), offer.caster.as_str()),
+                (392, "Example's corpse0", "Tester")
+            );
+            let mut nameless = body;
+            nameless[SPELL + 2..ACTION].fill(0);
+            assert!(eqmac_offer(&nameless).is_err(), "no corpse");
+        }
+        // The Titanium program's own layout has no such second form.
+        assert_eq!(
+            titanium_offer(&takp_offer_body()).unwrap().corpse,
+            "ample's corpse0"
+        );
+    }
+
     #[test]
     fn an_eqmac_answer_is_the_offer_byte_for_byte_but_its_choice() {
         let body = eqmac_offer_body();
@@ -302,11 +343,15 @@ mod tests {
 
     #[test]
     fn takp_completion_moves_only_for_the_same_offer_accepted() {
-        let body = eqmac_offer_body();
+        let body = takp_offer_body();
         let offer = eqmac_offer(&body).unwrap();
         let mut done = body.clone();
         done[ACTION] = 1;
         let completed = eqmac_completion(&done).unwrap();
+        assert_eq!(
+            (completed.spell_id, completed.corpse.as_str()),
+            (392, "Example's corpse0")
+        );
         assert_eq!(
             offer.eqmac_move(&completed),
             Some(crate::zoning::ZoneOffer {

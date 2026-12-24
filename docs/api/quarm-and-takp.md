@@ -117,7 +117,9 @@ Quarm and TAKP offer `Resurrection` and `Sacrifice` the same way (6.596), from
 `Handle_OP_RezzAnswer` and `Handle_OP_Sacrifice` at Quarm fc75fcf and TAKP
 44afcbf.
 - **Resurrection.** The offer (0x2a41) and the answer (0x9b41) are
-  Titanium's 228-byte `Resurrect_Struct`, with no instance. The answer is the
+  Titanium's 228-byte `Resurrect_Struct`, with no instance. TAKP's spell (+156)
+  has 16 bits instead of 32, and the corpse's name follows it at +158 instead
+  of +160. The answer is the
   offer byte for byte, with only the choice set: Quarm takes the zone and place
   from it. Quarm moves the player itself on a yes.
 - **TAKP's completion.** TAKP sends its kept offer again with the answer 1
