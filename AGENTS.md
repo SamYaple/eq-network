@@ -214,6 +214,4 @@ push the change to the same branch, and correct the description if it no longer 
 - Files or text of the game.
 - Code copied from any other project, whatever its license, or decompiled code. Read how
   it behaves, then write your own. Using a project as a dependency is fine.
-- Details of a server's login protection or cheat detection, or ways round them. Report a
-  vulnerability as [SECURITY.md](SECURITY.md) says.
 - Your own machine's paths, or links to agent sessions and chats, also in commit messages.
