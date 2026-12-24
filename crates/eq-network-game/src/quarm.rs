@@ -785,11 +785,14 @@ fn spawn_record(record: &[u8; SPAWN_SIZE]) -> Result<SpawnState> {
         class: Some(server_class(record[87])),
         spawn_id,
         name: String::from_utf8_lossy(cstr(&record[127..191])).into_owned(),
+        // TAKP and Quarm send 3 for a player's corpse and 2 for any other
+        // (`Corpse::FillSpawnStruct`, `zone/corpse.cpp`). The comment in
+        // their `Spawn_Struct` says it the other way round.
         kind: match record[86] {
             0 | 10 => SpawnKind::Player,
             1 => SpawnKind::Npc,
-            2 => SpawnKind::PlayerCorpse,
-            3 => SpawnKind::NpcCorpse,
+            2 => SpawnKind::NpcCorpse,
+            3 => SpawnKind::PlayerCorpse,
             other => SpawnKind::Unknown(other),
         },
         race: u32::from(half(record, 84)?),

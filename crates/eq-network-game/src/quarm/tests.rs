@@ -261,6 +261,41 @@ fn a_spawn_says_whose_pet_it_is() {
 }
 
 #[test]
+fn a_spawn_says_whose_corpse_it_is() {
+    use crate::message::{self, Message};
+    // As `Corpse::FillSpawnStruct` of both servers writes them, under the
+    // names their `Corpse::CalcCorpseName` gives.
+    let mut data = vec![0; SPAWN_SIZE * 2];
+    for (record, (id, name, kind)) in data.as_chunks_mut::<SPAWN_SIZE>().0.iter_mut().zip([
+        (20u16, &b"Tester's corpse20"[..], 3u8),
+        (21, b"a_rat`s_corpse21", 2),
+    ]) {
+        record[76..78].copy_from_slice(&id.to_le_bytes());
+        record[86] = kind;
+        record[127..127 + name.len()].copy_from_slice(name);
+    }
+    // The zone's list and a new spawn.
+    for opcode in [0x5f41, 0x6b42] {
+        let [Message::Event(WorldEvent::Spawns(spawns))] =
+            &message::eqmac(opcode, &packed_spawns(&data))[..]
+        else {
+            panic!("no spawns from {opcode:#06x}");
+        };
+        assert_eq!(
+            spawns
+                .iter()
+                .map(|spawn| (spawn.name.as_str(), spawn.kind))
+                .collect::<Vec<_>>(),
+            [
+                ("Tester's corpse20", SpawnKind::PlayerCorpse),
+                ("a_rat`s_corpse21", SpawnKind::NpcCorpse)
+            ],
+            "{opcode:#06x}"
+        );
+    }
+}
+
+#[test]
 fn a_spawn_that_does_not_read_costs_no_other() {
     use crate::message::{self, Message, Part};
     let mut data = vec![0; SPAWN_SIZE * 3];
