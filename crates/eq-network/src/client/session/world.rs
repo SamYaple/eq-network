@@ -637,7 +637,7 @@ fn titanium_owned(
                 Some(list) => Selection::poll(
                     list,
                     context.commands,
-                    Some((&context.server_filters, server.wire().dialect())),
+                    Some((&context.server_filters, server.dialect())),
                     log,
                 )?,
                 None => None,

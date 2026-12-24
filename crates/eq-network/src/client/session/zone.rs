@@ -86,7 +86,7 @@ impl Features {
             choices,
             server: rules.server,
             answers_list_polls: rules.list_polls.value,
-            dialect: server.wire().dialect(),
+            dialect: server.dialect(),
             server_filters_at_once: server.server_filters_at_once(),
             gameplay_departures: rules.gameplay_departures.value,
         }

@@ -207,7 +207,7 @@ impl Spawns {
 
 /// Keeps the spawn table, and the postures reported before admission until
 /// the admission report.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Entities {
     postures: BTreeMap<u16, PostureState>,
     /// The client generation, whose rules name a corpse and say whom a
@@ -233,8 +233,8 @@ impl Entities {
     }
     pub(super) fn new(dialect: GameDialect) -> Self {
         Self {
+            postures: BTreeMap::new(),
             dialect,
-            ..Self::default()
         }
     }
 

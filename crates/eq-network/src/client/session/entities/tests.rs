@@ -67,7 +67,7 @@ const EQMAC: &dyn super::super::wire::Wire = &super::super::wire::EqMac;
 /// record giving `record` as its posture, and `reported` the postures
 /// the server reported before admission.
 fn staged(record: Option<PostureState>, reported: &[(u16, PostureState)]) -> (Entities, World) {
-    let mut entities = Entities::default();
+    let mut entities = Entities::new(GameDialect::Titanium);
     let mut world = World::new(5);
     *world.own_spawn = Some(7);
     let mut player = testing::player(7);
@@ -291,7 +291,7 @@ fn the_table_keeps_what_appearance_listing_and_pet_updates_change() {
         appearance::{AppearanceChange, FlyMode},
         listing::{GuildRank, ListingChange},
     };
-    let mut entities = Entities::default();
+    let mut entities = Entities::new(GameDialect::Titanium);
     let mut world = World::new(5);
     let spawns = vec![spawn(7, SpawnKind::Player), spawn(8, SpawnKind::Npc)];
     entities
@@ -374,7 +374,7 @@ fn the_table_keeps_what_appearance_listing_and_pet_updates_change() {
 #[test]
 fn illusions_and_named_face_changes_change_the_table() {
     use eq_network_game::appearance::{AppearanceChange, Features, Illusion};
-    let mut entities = Entities::default();
+    let mut entities = Entities::new(GameDialect::Titanium);
     let mut world = World::new(5);
     let spawns = vec![spawn(7, SpawnKind::Player), spawn(8, SpawnKind::Player)];
     entities
@@ -489,7 +489,7 @@ fn a_rename_names_its_spawn_and_renames_it_in_the_table() {
 
 #[test]
 fn the_table_keeps_titles_suffixes_and_last_names() {
-    let mut entities = Entities::default();
+    let mut entities = Entities::new(GameDialect::Titanium);
     let mut world = World::new(5);
     let mut player = spawn(7, SpawnKind::Player);
     player.name = "Examplar".into();
@@ -744,7 +744,7 @@ fn titanium_ignores_a_charm_of_the_races_its_program_ignores() {
 
 #[test]
 fn another_spawn_dying_leaves_a_corpse_under_the_same_id() {
-    let mut entities = Entities::default();
+    let mut entities = Entities::new(GameDialect::Titanium);
     let mut world = World::new(5);
     *world.own_spawn = Some(7);
     let spawns = vec![spawn(7, SpawnKind::Player), spawn(8, SpawnKind::Npc)];
