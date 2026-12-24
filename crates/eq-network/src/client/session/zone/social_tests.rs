@@ -1,6 +1,7 @@
 //! Ordinary socials through the assembled Project 1999 zone policy.
 use super::super::feature::testing;
 use super::*;
+use crate::client::RecordEvent;
 use eq_network_game::listing::ListingAnswer;
 use eq_network_game::socials::SocialCommand;
 use eq_network_game::targets::TargetCommand;

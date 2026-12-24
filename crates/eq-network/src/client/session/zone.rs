@@ -5,8 +5,8 @@ use super::{
     doors::Received,
     ensure,
     feature::{Feature, Out, World},
-    servers, CharacterSession, ClientCommand, ClientEvent, ConnectionStage, ConnectionState,
-    DecodeError, Duration, Events, Instant, RecordEvent, Result, Shield, ZoneExit,
+    record_chat, servers, CharacterSession, ClientCommand, ClientEvent, ConnectionStage,
+    ConnectionState, Duration, Events, Instant, Result, Shield, ZoneExit,
 };
 use eq_network_game::movement::MotionCommand;
 use eq_network_game::{chat::ChatCommand, stamp::Stamp};
@@ -897,33 +897,8 @@ fn run_connected_owner(
             !recording_only && !stop.is_cancelled(),
         );
         let zone = log.zone.clone();
-        match server
-            .wire()
-            .chat(packet.opcode, &packet.body, config.include_raw)
-        {
-            Ok(Some(event)) => {
-                log.take_packet();
-                log.record(&zone, RecordEvent::Chat(event))?;
-            }
-            Ok(None) => (),
-            Err(error) => {
-                log.take_packet();
-                log.gap(
-                    packet.opcode,
-                    None,
-                    &packet.body,
-                    super::chat_unreadable(&error),
-                )?;
-                log.record(
-                    &zone,
-                    RecordEvent::DecodeError(DecodeError {
-                        kind: "decode_error",
-                        opcode: packet.opcode,
-                        payload_hex: hex::encode(&packet.body),
-                        error: error.to_string(),
-                    }),
-                )?;
-            }
+        if record_chat(config, &zone, &packet, log)? {
+            log.take_packet();
         }
         unheard.tell(server.wire(), packet.opcode, &packet.body, log)?;
     }
