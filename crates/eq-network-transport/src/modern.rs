@@ -881,10 +881,11 @@ impl Session {
                     self.ack_pending = true;
                     return Ok(true);
                 }
-                ensure!(distance < WINDOW, "incoming reliable window exceeded");
                 let part = &body[2..];
                 if distance > 0 {
-                    if !self.reorder.hold(sequence, opcode, part) {
+                    // The server sends on through an outage, so what comes
+                    // first after one can be further ahead than a window.
+                    if distance >= WINDOW || !self.reorder.hold(sequence, opcode, part) {
                         // Without a receipt the server sends it again, and
                         // by then the missing packet may have come.
                         return Ok(true);
