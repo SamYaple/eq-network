@@ -219,6 +219,17 @@ const fn rules(request: WaitedRequest) -> Rules {
             repeat: UNTIL_GIVEN_UP,
             late: Late::AppliesUntilGivenUp,
         },
+        // A player who got into the group is told its members. Nothing comes
+        // when it has filled up meanwhile (`EQEmu`'s `Client::GroupFollow`,
+        // TAKP's `Client::Handle_OP_GroupFollow`), nor on `EQEmu` when the
+        // inviter has logged out (`Client::Handle_OP_GroupFollow2`). What the
+        // original client does meanwhile is not known: the limit is a choice.
+        WaitedRequest::GroupJoin => Rules {
+            whom: "the server about that group",
+            limit: seconds(10),
+            repeat: Repeat::AtOnce,
+            late: Late::AppliesUntilGivenUp,
+        },
     }
 }
 

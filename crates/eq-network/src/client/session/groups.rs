@@ -5,6 +5,7 @@
 //! local monotonic generation, never a fabricated wire identifier.
 use super::{
     feature::{Feature, Handled, Out, Refused, World},
+    waiting::Waiting,
     ClientCommand, ClientEvent,
 };
 use anyhow::Result;
@@ -14,9 +15,10 @@ use eq_network_game::{
     group::{GroupUpdate, InvitationId, InvitationKind, InvitationRefusal, TitaniumRequest},
     message::Message,
     request::Request,
+    waits::WaitedRequest,
     world::WorldEvent,
 };
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// What lets this feature, and no other, write its part of the shared world.
 pub(super) struct Owner(());
@@ -29,10 +31,6 @@ const NOT_THE_LEADER: u32 = 12267;
 const YOURSELF: u32 = 12270;
 const FULL: u32 = 12275;
 const OTHERS: usize = 5;
-
-/// How long an accepted invitation keeps others back while the server has not
-/// said what came of it. It need not say anything, as when the inviter has left.
-const JOINING: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Group {
@@ -73,8 +71,8 @@ pub(super) struct Groups {
     requests: GroupRequests,
     invitation: Option<Invitation>,
     next_generation: u64,
-    /// When the player accepted an invitation whose outcome is still unknown.
-    joining: Option<Instant>,
+    /// The accepted invitation whose outcome is still unknown.
+    joining: Waiting<()>,
     rejected: Option<(String, InvitationRefusal)>,
     group: Option<Group>,
     membership_known: bool,
@@ -94,7 +92,7 @@ impl Groups {
             requests,
             invitation: None,
             next_generation: 0,
-            joining: None,
+            joining: Waiting::new(WaitedRequest::GroupJoin),
             rejected: None,
             group: None,
             membership_known: false,
@@ -155,7 +153,7 @@ impl Groups {
                 && !inviter.is_empty()
                 && self.invitation.is_none()
                 && self.group.is_none()
-                && self.joining.is_none() =>
+                && !self.joining.is_active() =>
             {
                 self.invitation = Some(Invitation {
                     inviter: inviter.clone(),
@@ -184,7 +182,7 @@ impl Groups {
                 self.membership_known = true;
                 self.group = None;
                 self.invitation = None;
-                self.joining = None;
+                self.joining.clear();
             }
             GroupUpdate::Left { member } => {
                 if let Some(group) = self.group.as_mut() {
@@ -203,7 +201,7 @@ impl Groups {
             GroupUpdate::Members { leader, members } => {
                 self.membership_known = true;
                 self.group = Group::listed(leader, members, player);
-                self.joining = None;
+                self.joining.clear();
                 self.invitation = None;
             }
             GroupUpdate::Leader { name } => {
@@ -214,18 +212,18 @@ impl Groups {
             GroupUpdate::Disbanded => {
                 self.membership_known = true;
                 self.group = None;
-                self.joining = None;
+                self.joining.clear();
                 self.invitation = None;
             }
             _ => {}
         }
         if self.group.is_some() {
             self.invitation = None;
-            self.joining = None;
+            self.joining.clear();
         }
     }
 
-    fn answer(&mut self, accept: bool, out: &mut Out<'_, '_>) -> Handled {
+    fn answer(&mut self, accept: bool, world: &World, out: &mut Out<'_, '_>) -> Handled {
         let Some(invitation) = &self.invitation else {
             return Ok(());
         };
@@ -248,9 +246,12 @@ impl Groups {
         };
         // A failed submission retains the offer. A successful submission
         // consumes consent once, while the outcome remains unknown.
-        out.request(&request)?;
+        if accept {
+            self.joining.ask((), &request, world.session_id(), out)?;
+        } else {
+            out.request(&request)?;
+        }
         self.invitation = None;
-        self.joining = accept.then_some(out.now);
         let sent = if accept {
             GroupUpdate::Following { inviter }
         } else {
@@ -300,7 +301,7 @@ impl Feature for Groups {
         }
         let refusal = if self.invitation.is_some() {
             Some(InvitationRefusal::Waiting)
-        } else if self.group.is_some() || self.joining.is_some() {
+        } else if self.group.is_some() || self.joining.is_active() {
             Some(InvitationRefusal::Unavailable)
         } else {
             None
@@ -327,7 +328,7 @@ impl Feature for Groups {
     fn carry_out(
         &mut self,
         command: &ClientCommand,
-        _world: &mut World,
+        world: &mut World,
         out: &mut Out<'_, '_>,
     ) -> Handled {
         let ClientCommand::Group(stamped) = command else {
@@ -345,7 +346,7 @@ impl Feature for Groups {
                     return Err(Refused::because(reason).officially(string_id).into());
                 }
                 if self.native()
-                    && (self.joining.is_some()
+                    && (self.joining.is_active()
                         || self.group.as_ref().is_some_and(|g| g.leader.is_none()))
                 {
                     return Err(
@@ -392,9 +393,12 @@ impl Feature for Groups {
                         Refused::because("That group invitation is no longer waiting.").into(),
                     );
                 }
-                Ok(self.answer(matches!(stamped.command, GroupCommand::Follow { .. }), out)?)
+                let accept = matches!(stamped.command, GroupCommand::Follow { .. });
+                Ok(self.answer(accept, world, out)?)
             }
-            GroupCommand::Disband if self.invitation.is_some() => Ok(self.answer(false, out)?),
+            GroupCommand::Disband if self.invitation.is_some() => {
+                Ok(self.answer(false, world, out)?)
+            }
             GroupCommand::Disband => Ok(out.request(&if self.native() {
                 Request::TitaniumGroup(TitaniumRequest::Leave)
             } else {
@@ -468,9 +472,8 @@ impl Feature for Groups {
         Ok(())
     }
 
-    fn tick(&mut self, now: Instant, _world: &mut World, _out: &mut Out<'_, '_>) -> Result<()> {
-        self.joining
-            .take_if(|accepted| now.saturating_duration_since(*accepted) >= JOINING);
+    fn tick(&mut self, now: Instant, world: &mut World, out: &mut Out<'_, '_>) -> Result<()> {
+        self.joining.tick(now, world.session_id(), out)?;
         Ok(())
     }
 
@@ -482,7 +485,7 @@ impl Feature for Groups {
         self.group = None;
         self.membership_known = false;
         self.staged.clear();
-        self.joining = None;
+        self.joining.clear();
     }
 }
 

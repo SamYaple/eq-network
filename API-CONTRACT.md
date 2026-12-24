@@ -315,6 +315,7 @@ host when the state of a kind changes:
 | `Bandage` | 12 s | 10 s more | settles the bandage until then |
 | `Poison` | 10 s | 10 s more | settles the poison until then |
 | `Ask` (beg, pick pocket) | 10 s | when the skill's own timer allows, answered or not | settles the attempt for 10 s more |
+| `GroupJoin` (accept an invitation) | 10 s | at once | still puts the player in the group |
 
 The session never sends a request again by itself. Giving one up rests on the
 server's stream being reliable and ordered: once the server has acknowledged a
