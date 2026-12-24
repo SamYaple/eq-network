@@ -1518,6 +1518,9 @@ mod eqmac_book_tests;
 mod eqmac_discipline_tests;
 
 #[cfg(test)]
+mod eqmac_death_tests;
+
+#[cfg(test)]
 mod terminal_tests;
 
 #[cfg(test)]
