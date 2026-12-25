@@ -1,5 +1,5 @@
 //! What follows a logout. TAKP and Quarm answer a camp first, and let the
-//! account in again only once the zone has closed the connection.
+//! account in again only once the zone has told the world server and closed.
 use super::*;
 use eq_network_game::{
     command::titanium_camp,
@@ -23,6 +23,8 @@ struct LastVisit {
     quiet: Option<u32>,
     /// How many turns the player's side listened after the last packet.
     listened: u32,
+    /// When the zone closed.
+    ended: Option<Instant>,
     sent: Vec<u16>,
     /// Whether the player's side closed the connection.
     closed: bool,
@@ -65,6 +67,7 @@ impl LastVisit {
             packets,
             quiet: Some(3),
             listened: 0,
+            ended: None,
             sent: Vec::new(),
             closed: false,
         }
@@ -119,10 +122,10 @@ impl Transport for LastVisit {
             return Ok(Some(packet));
         }
         self.listened += 1;
-        ensure!(
-            self.quiet.is_none_or(|quiet| self.listened <= quiet),
-            "server closed session"
-        );
+        if self.quiet.is_some_and(|quiet| self.listened > quiet) {
+            self.ended = Some(Instant::now());
+            anyhow::bail!("server closed session");
+        }
         Ok(None)
     }
 
@@ -145,6 +148,9 @@ fn a_camp_on_the_mac_servers_lasts_until_the_zone_has_closed() {
         assert!(visit.sent.contains(&ZONE_CAMP), "{protocol:?}");
         assert_eq!(visit.listened, 4, "{protocol:?}");
         assert!(!visit.closed, "{protocol:?}: nothing is left to close");
+        // The zone tells the world server first, but on another connection.
+        let since = visit.ended.unwrap().elapsed();
+        assert!(since >= WORLD_TOLD, "{protocol:?} {since:?}");
     }
 }
 
@@ -195,4 +201,7 @@ fn a_zone_that_never_closes_holds_the_player_no_longer_than_the_limit() {
     let listened = visit.listened;
     assert!(!closes(&mut visit, &stop, LOGOUT_CLOSE));
     assert_eq!(visit.listened, listened);
+    let began = Instant::now();
+    pause(&stop, LOGOUT_CLOSE);
+    assert!(began.elapsed() < LOGOUT_CLOSE / 2);
 }

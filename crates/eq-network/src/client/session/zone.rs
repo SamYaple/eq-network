@@ -525,6 +525,12 @@ fn observe_receive_clock(
 /// reply, and ours: what the official client does is unread.
 const LOGOUT_CLOSE: Duration = Duration::from_secs(10);
 
+/// How long the world server then gets to hear of the logout. The zone tells
+/// it just before it closes, on a connection of their own that holds a small
+/// message back while the one before is not acknowledged: for some 40 ms, or
+/// 200 at most (Linux's delayed acknowledgement). Ours.
+const WORLD_TOLD: Duration = Duration::from_millis(500);
+
 /// Whether the zone closes the connection within `limit`. What it still
 /// sends is for a player who has left.
 fn closes(session: &mut impl Transport, stop: &CancellationToken, limit: Duration) -> bool {
@@ -538,6 +544,14 @@ fn closes(session: &mut impl Transport, stop: &CancellationToken, limit: Duratio
         }
     }
     false
+}
+
+/// Lets `time` pass, unless the player quits.
+fn pause(stop: &CancellationToken, time: Duration) {
+    let began = Instant::now();
+    while !stop.is_cancelled() && began.elapsed() < time {
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 // The linear handshake keeps packet ordering and state transitions together.
@@ -955,7 +969,9 @@ fn run_connected_owner(
             log.freshness.retire();
             let held =
                 matches!(exit, ZoneExit::CharacterSelect) && server.rules().held_until_close.value;
-            if !(held && closes(session, stop, LOGOUT_CLOSE)) {
+            if held && closes(session, stop, LOGOUT_CLOSE) {
+                pause(stop, WORLD_TOLD);
+            } else {
                 session.close()?;
             }
             return Ok(exit);
