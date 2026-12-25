@@ -419,6 +419,26 @@ this off, and the `EQMac` and RoF2 generations get no catalog here. The
 server's `OP_LogServer` words, which the program reads for the zone term,
 are taken as 0 (stock `EQEmu`'s) until they reach the zone session.
 
+## Waiting at character selection
+
+On a Titanium world connection the session allows three minutes without
+a reply or other incoming traffic. This lets a quiet character selection
+survive a lost statistics request or reply. The client still asks at the
+ordinary interval. Login steps, reliable sends and zone entry keep their
+own deadlines. Hosts using the transport directly can select this limit
+after negotiation with `Session::set_titanium_world_timeouts`.
+
+## Local addresses at world login
+
+On a P99 world login request the session asks the configured
+`Machine::login_ipv4` for a fresh list, independently of the weekly report.
+Supply the addresses the player intends to share, including loopback.
+The session skips unspecified addresses, sorts in network byte order,
+keeps duplicates and takes the first 493. With no machine, the default
+method, or no usable entries, the list remains loopback followed by the
+connection's own non-loopback IPv4 address when available. Other server
+types do not request the list.
+
 ## Weekly machine report
 
 Only P99 uses `ClientConfig::sysinfo`. The host supplies a `Machine` and

@@ -67,6 +67,7 @@ fn crc1(
     assets: &Assets,
     local_ip: IpAddr,
     identity: &ClientIdentity,
+    mut addresses: Vec<std::net::Ipv4Addr>,
     key: &[u8],
 ) -> Result<Vec<u8>> {
     let spells = assets.spells()?;
@@ -80,11 +81,23 @@ fn crc1(
     body[46] = 27;
     put_string(&mut body[50..66], &identity.hostname)?;
     put_string(&mut body[66..82], &identity.username)?;
-    body[82..86].copy_from_slice(&[127, 0, 0, 1]);
-    if let IpAddr::V4(ip) = local_ip {
-        if !ip.is_loopback() {
-            body[86..90].copy_from_slice(&ip.octets());
+    // Sort a supplied list in network byte order without unspecified
+    // entries. With no list, keep loopback then the connection address.
+    addresses.retain(|address| !address.is_unspecified());
+    if addresses.is_empty() {
+        addresses.push(std::net::Ipv4Addr::LOCALHOST);
+        if let IpAddr::V4(ip) = local_ip {
+            if !ip.is_loopback() && !ip.is_unspecified() {
+                addresses.push(ip);
+            }
         }
+    } else {
+        addresses.sort_unstable();
+    }
+    // 493 whole addresses fit. The final two padding bytes stay zero.
+    let (slots, _) = body[82..].as_chunks_mut::<4>();
+    for (slot, address) in slots.iter_mut().zip(addresses) {
+        *slot = address.octets();
     }
     crate::p99::session_xor(&mut body[..2048], key)?;
     Ok(body)
@@ -600,6 +613,7 @@ fn titanium_owned(
     let credentials = context.credentials;
     let stop = context.stop;
     let mut session = Session::connect_cancellable(address, true, stop.flag())?;
+    session.set_titanium_world_timeouts();
     let server = servers::server_type(config.protocol);
     let mut shield = open_world(&mut session, server, credentials, zoning)?;
     let mut deadline = Instant::now() + Duration::from_secs(60);
@@ -801,6 +815,10 @@ fn titanium_owned(
                         &measured,
                         session.local_address()?.ip(),
                         context.identity,
+                        shield
+                            .as_ref()
+                            .and(context.config.sysinfo.as_deref())
+                            .map_or_else(Vec::new, eq_network_game::sysinfo::Machine::login_ipv4),
                         &credentials.key,
                     )?,
                 )?;
