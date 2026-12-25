@@ -1,0 +1,105 @@
+# Only for a branch of this name in a fork: starts the built client with login-servers files
+# it cannot read and looks into its log, then runs the checks.
+name: Early log check
+on:
+  push:
+    branches: [early-log-check]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+jobs:
+  start:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: start on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev xvfb xauth \
+              mesa-vulkan-drivers libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libwayland-client0
+          fi
+          rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
+      - name: Build
+        run: cargo build --locked -p eq-client
+      - name: Start with each file
+        run: |
+          set +e
+          mkdir -p game && : > game/ecommons.s3d
+          start() {
+            name=$1
+            mkdir -p "settings-$name"
+            cat > "settings-$name/login-servers.txt"
+            cp "settings-$name/login-servers.txt" "before-$name"
+            if [ "$RUNNER_OS" = Linux ]; then
+              xvfb-run -a timeout 45 target/debug/eq-client --eq-dir game --settings-dir "settings-$name" > "out-$name" 2>&1
+            else
+              timeout 45 target/debug/eq-client.exe --eq-dir game --settings-dir "settings-$name" > "out-$name" 2>&1
+            fi
+            echo "=== $name: status $?"
+            ls "settings-$name"
+            head -n 14 "settings-$name/eq-client.log" | cut -c1-220
+            echo "--- lines about the file in the log: $(grep -c "Cannot read the login servers" "settings-$name/eq-client.log")"
+            cmp "settings-$name/login-servers.txt" "before-$name" && echo "--- the file is as it was"
+            tail -n 5 "out-$name" | cut -c1-220
+          }
+          printf '# eq-client login servers v2\n[P99]\ntype = p99\n' | start newer
+          printf '[P99]\ntype = p99\ninstallation = C:\\Spiele\\f\xfcr P99\n' | start latin
+          printf '# eq-client login servers v1\n\n[P99]\ntype = p99\n' | start good
+          exit 0
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev
+          rustup toolchain install 1.99.0 --profile minimal -c clippy,rustfmt && rustup default 1.99.0
+      - name: All checks
+        run: |
+          set +e
+          step() { "$@"; echo "== $?: $*"; }
+          step cargo fmt --all --check
+          step cargo test --workspace --locked --no-fail-fast
+          step cargo test -p eq-client-movement --locked
+          step cargo clippy --workspace --all-targets --locked -- -D warnings
+          step cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS='-D warnings' step cargo doc --workspace --no-deps --locked
+          exit 0
+      - name: The test with the warning logged too early
+        run: |
+          set +e
+          python3 -I - <<'PY'
+          from pathlib import Path
+          p = Path("crates/eq-client-render/src/lib.rs")
+          t = p.read_text()
+          loop = '    for warning in &settings.early_warnings {\n        warn!("{warning}");\n    }\n'
+          start = "    app.add_plugins(platform(\n"
+          assert t.count(loop) == 1 and t.count(start) == 1
+          early = loop.replace("settings.early", "app.world().resource::<ViewerSettings>().0.early")
+          p.write_text(t.replace(loop, "").replace(start, early + start))
+          PY
+          git diff --stat
+          cargo test --locked -p eq-client-render --lib -- what_went_wrong; echo "== $?: must fail"
+          exit 0

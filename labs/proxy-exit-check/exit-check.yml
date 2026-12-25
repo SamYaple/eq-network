@@ -1,0 +1,51 @@
+# Only for a branch of this name in a fork: ends the real app in several ways,
+# before and after the change, and looks at eqhost.txt.
+name: Exit check
+on:
+  push:
+    branches: [exit-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: eq-p99-tools/release-workflows/actions/tauri-checks@v1
+        with:
+          dependencies-only: 'true'
+      - uses: eq-p99-tools/release-workflows/actions/tauri-frontend@v1
+        with:
+          manager: npm
+      - name: End the app in several ways
+        run: |
+          cp .github/exit-check/exit_check.py "$RUNNER_TEMP/"
+          python=$(command -v python3 || command -v python); $python --version
+          start=("$python")
+          if [ "$RUNNER_OS" = Linux ]; then start=(xvfb-run -a dbus-run-session -- "$python"); fi
+          while read -r name commit; do
+            git checkout --quiet --force --detach "$commit"
+            echo "======== $name $(git log --oneline -1)"
+            npx tauri build --debug --no-bundle < /dev/null > "$RUNNER_TEMP/build.txt" 2>&1 || tail -40 "$RUNNER_TEMP/build.txt"
+            exe=target/debug/P99LoginProxy; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+            ls -l "$exe"
+            cp "$exe" "$RUNNER_TEMP/"
+            "${start[@]}" "$RUNNER_TEMP/exit_check.py" "$RUNNER_TEMP/$(basename "$exe")" < /dev/null
+          done < <(git show "$GITHUB_SHA:.github/exit-check/commits.txt")
+          exit 0

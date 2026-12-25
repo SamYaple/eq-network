@@ -1,0 +1,894 @@
+diff --git a/.github/workflows/walkers-check.yml b/.github/workflows/walkers-check.yml
+new file mode 100644
+index 00000000..82481e19
+--- /dev/null
++++ b/.github/workflows/walkers-check.yml
+@@ -0,0 +1,55 @@
++# Only for a branch of this name in a fork: random automatic walks on two versions of the
++# client, looking for walks that hurt the player without leave.
++name: Walkers check
++on:
++  push:
++    branches: [walkers-check]
++permissions:
++  contents: read
++jobs:
++  walkers:
++    strategy:
++      fail-fast: false
++      matrix:
++        include:
++          - { what: main, commit: d4a991f8ef323e2bec95c050d7404e4960659ecb }
++          - { what: draft, commit: f8d04b84578a8d601aa6a596082410da73688338 }
++    name: walkers ${{ matrix.what }}
++    runs-on: ubuntu-latest
++    timeout-minutes: 80
++    continue-on-error: true
++    env:
++      CARGO_TERM_COLOR: never
++      CARGO_INCREMENTAL: 0
++    steps:
++      - uses: actions/checkout@v7.0.1
++        with:
++          persist-credentials: false
++      - name: Tools
++        run: |
++          sudo apt-get update -q
++          sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev
++          rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
++      - name: The version to check, with the lab in it
++        run: |
++          set -x
++          git fetch -q --depth 1 https://github.com/eq-p99-tools/eq-client.git ${{ matrix.commit }}
++          git worktree add -q ../version FETCH_HEAD
++          cp crates/eq-client-movement/src/bench/{monkey,scene_lab}.rs ../version/crates/eq-client-movement/src/bench/
++          sed -i 's/^mod lift;$/mod lift;\nmod monkey;\nmod scene_lab;/' ../version/crates/eq-client-movement/src/bench.rs
++          git -C ../version status --short
++      - name: Random walks
++        run: |
++          set +e
++          cd ../version
++          args="--locked --config profile.dev.package.eq-client-core.opt-level=2 --config profile.dev.package.eq-client-movement.opt-level=2 -p eq-client-movement --lib random_walkers"
++          cargo test $args --no-run; echo "== $?: build"
++          for one in 2329 1012068; do
++            echo "== seed $one"
++            env ONE=$one cargo test $args -- --ignored --nocapture 2>&1 | grep -v "^warning\|^ *|\|^ *-->\|^$"
++          done
++          for first in 0 1000000; do
++            env SECONDS=1000 THREADS=4 FIRST=$first cargo test $args -- --ignored --nocapture
++            echo "== $?: from seed $first"
++          done
++          exit 0
+diff --git a/crates/eq-client-movement/src/bench.rs b/crates/eq-client-movement/src/bench.rs
+index 8a1aa2c0..9bffd388 100644
+--- a/crates/eq-client-movement/src/bench.rs
++++ b/crates/eq-client-movement/src/bench.rs
+@@ -48,6 +48,8 @@ mod leap;
+ mod ledges;
+ mod levitation;
+ mod lift;
++mod monkey;
++mod scene_lab;
+ pub(crate) mod melee_gate;
+ pub(crate) mod rest;
+ pub(crate) mod session;
+diff --git a/crates/eq-client-movement/src/bench/monkey.rs b/crates/eq-client-movement/src/bench/monkey.rs
+new file mode 100644
+index 00000000..bf9e5698
+--- /dev/null
++++ b/crates/eq-client-movement/src/bench/monkey.rs
+@@ -0,0 +1,453 @@
++//! LOCAL ONLY: a whole walker in random scenes, by random keys or along a
++//! script's route, looking for panics, frames that never end and places that
++//! aren't numbers.
++#![allow(clippy::all, clippy::pedantic)]
++use super::scene_lab::{Dice, REACH, scene};
++use super::{Bench, ScriptWalk, edge::followed, moved, rest::with_body, stepped};
++use crate::{Act, ActSet, Vec3};
++use eq_client_assets::body::DefinitionRadius;
++use eq_client_assets::ui::InstalledClient;
++use eq_client_core::StepCommand;
++use eq_client_core::movement::navmesh::{NavMesh, Settings};
++use eq_client_core::movement::{
++    AirborneController, CollisionMesh, CollisionWorld, Liquid, Liquids, SurfaceRegion,
++};
++use std::collections::BTreeMap;
++use std::ops::Range;
++use std::panic::{AssertUnwindSafe, catch_unwind};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
++use std::sync::{Arc, Mutex};
++use std::time::{Duration, Instant};
++
++/// Liquids that fill boxes, as in the core crate's own tests.
++#[derive(Clone)]
++struct Boxes(Vec<(Vec3, Vec3, Liquid)>);
++
++fn span(from: Vec3, to: Vec3, low: Vec3, high: Vec3) -> Option<Range<f64>> {
++    let path = to.as_dvec3() - from.as_dvec3();
++    let (mut enter, mut leave) = (0.0_f64, 1.0_f64);
++    for axis in 0..3 {
++        let (low, high) = (f64::from(low[axis]), f64::from(high[axis]));
++        let from = f64::from(from[axis]);
++        if path[axis] == 0.0 {
++            if !(low..=high).contains(&from) {
++                return None;
++            }
++            continue;
++        }
++        let (a, b) = ((low - from) / path[axis], (high - from) / path[axis]);
++        enter = enter.max(a.min(b));
++        leave = leave.min(a.max(b));
++    }
++    (enter <= leave).then_some(enter..leave)
++}
++
++impl Liquids for Boxes {
++    fn body_region(&self, origin: Vec3) -> Option<u8> {
++        Some(if self.liquid_at(origin).is_some() {
++            5
++        } else {
++            0
++        })
++    }
++    fn liquid_at(&self, point: Vec3) -> Option<Liquid> {
++        let holds = |at: &&(Vec3, Vec3, Liquid)| point.cmpge(at.0).all() && point.cmple(at.1).all();
++        self.0.iter().find(holds).map(|at| at.2)
++    }
++    fn surface_region(&self, at: Vec3) -> Option<SurfaceRegion> {
++        let _ = at;
++        None
++    }
++    fn segment_known(&self, from: Vec3, to: Vec3) -> bool {
++        from.is_finite() && to.is_finite()
++    }
++    fn passes_through(&self, from: Vec3, to: Vec3, liquid: Liquid) -> bool {
++        self.0
++            .iter()
++            .any(|at| at.2 == liquid && span(from, to, at.0, at.1).is_some())
++    }
++    fn first_outside(&self, from: Vec3, to: Vec3, liquid: Liquid) -> Option<Range<f64>> {
++        let mut spans: Vec<_> = self
++            .0
++            .iter()
++            .filter(|at| at.2 == liquid)
++            .filter_map(|at| span(from, to, at.0, at.1))
++            .collect();
++        spans.sort_by(|a, b| a.start.total_cmp(&b.start));
++        let mut at = 0.0;
++        for span in spans {
++            if span.start > at {
++                return Some(at..span.start);
++            }
++            at = f64::max(at, span.end);
++        }
++        (at < 1.0).then_some(at..1.0)
++    }
++    fn water_surface_exit(&self, from: Vec3, to: Vec3) -> bool {
++        self.liquid_at(from) == Some(Liquid::Water) && self.liquid_at(to).is_none()
++    }
++    fn liquid_surface(&self, top: Vec3, bottom: f32) -> Option<(f32, Liquid)> {
++        self.0
++            .iter()
++            .filter(|(low, high, _)| {
++                (low.x..=high.x).contains(&top.x)
++                    && (low.z..=high.z).contains(&top.z)
++                    && high.y < top.y
++                    && high.y > bottom
++            })
++            .map(|at| (at.1.y, at.2))
++            .max_by(|a, b| a.0.total_cmp(&b.0))
++    }
++    fn within(&self, low: Vec3, high: Vec3) -> Option<Box<dyn Liquids>> {
++        let near: Vec<_> = self
++            .0
++            .iter()
++            .filter(|at| at.0.cmple(high).all() && at.1.cmpge(low).all())
++            .copied()
++            .collect();
++        (!near.is_empty()).then(|| Box::new(Self(near)) as _)
++    }
++}
++
++#[derive(Default)]
++struct Tally(Mutex<BTreeMap<String, (u64, u64)>>, Mutex<BTreeMap<String, Vec<u64>>>);
++impl Tally {
++    fn add(&self, what: impl Into<String>, seed: u64) {
++        let what = what.into();
++        if what.contains("PANIC") {
++            self.1.lock().unwrap().entry(what.clone()).or_default().push(seed);
++        }
++        let mut all = self.0.lock().unwrap();
++        let entry = all.entry(what).or_insert((0, seed));
++        entry.0 += 1;
++        entry.1 = entry.1.min(seed);
++    }
++}
++
++thread_local! {
++    static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
++}
++
++fn run_seed(seed: u64, tally: &Tally, loud: bool) {
++    let mut dice = Dice::new(seed);
++    let scene = scene(&mut dice);
++    let Ok(world) = CollisionWorld::new(scene.ground.iter().copied()) else {
++        return;
++    };
++    let mut world = world.with_ladders(scene.ladders.iter().cloned());
++    if !scene.water.is_empty() {
++        let liquid = |lava: bool| if lava { Liquid::Lava } else { Liquid::Water };
++        world = world.with_liquids(Boxes(
++            scene
++                .water
++                .iter()
++                .map(|at| (at.0, at.1, liquid(at.2)))
++                .collect(),
++        ));
++    }
++    let mut leaves = Vec::new();
++    for (id, leaf) in &scene.doors {
++        if let Ok(leaf) = CollisionMesh::new(leaf.clone()) {
++            leaves.push((*id, Arc::new(leaf)));
++        }
++    }
++    let bare = world.clone();
++    let shaped = !dice.one_in(4);
++    if shaped {
++        world = with_body(world);
++    }
++    let spot = |dice: &mut Dice| {
++        let corner = Vec3::from_array(scene.ground[dice.below(scene.ground.len())][dice.below(3)]);
++        let near = match dice.below(4) {
++            0 => corner + dice.spot(2.0, -2.0, 6.0),
++            _ => dice.spot(REACH, -8.0, 20.0) + scene.shift,
++        };
++        world
++            .ground(near, 10.0, 60.0)
++            .map_or(near, |floor| near.with_y(floor))
++    };
++    let start = spot(&mut dice);
++    let generation = |dice: &mut Dice| match dice.below(5) {
++        0 | 1 => InstalledClient::EqMac,
++        _ => InstalledClient::Titanium,
++    };
++    let build = |dice: &mut Dice| {
++        let mut bench = Bench::new(
++            world.clone(),
++            start + Vec3::Y * 3.0,
++            dice.between(0.0, 512.0),
++        );
++        bench.controls.granted.speed = Some([6.0, 20.0, 29.6, 60.0, 200.0][dice.below(5)]);
++        if !dice.one_in(5) {
++            bench.controls.vertical.airborne = Some(AirborneController::default());
++        }
++        bench.client = generation(dice);
++        bench
++    };
++
++    // By random keys.
++    let mut bench = build(&mut dice);
++    bench.collision.set_door_obstacles(leaves.clone());
++    if dice.one_in(4) {
++        bench.model = crate::body_model::NativeBody::read(
++            DefinitionRadius::for_testing(3.0),
++            "",
++            "HUM",
++            super::model_identity(&bench.online.world).unwrap(),
++        );
++    }
++    bench.auto.duck = dice.one_in(2);
++    bench.auto.stand = dice.one_in(2);
++    for fix in eq_client_core::qol::Fix::ALL {
++        if dice.one_in(2) {
++            bench.qol = flipped(&bench.qol, fix);
++        }
++    }
++    let usual = [0.004, 0.016_667, 0.033, 0.1][dice.below(4)];
++    let mut waiting = Vec::new();
++    for tick in 0..900_u32 {
++        if dice.one_in(12) {
++            bench.release();
++            let held: Vec<Act> = (0..dice.below(4))
++                .map(|_| Act::ALL[dice.below(14)])
++                .collect();
++            bench.hold(&held);
++        }
++        if dice.one_in(150) {
++            bench.controls.granted.speed = [None, Some(0.0), Some(6.0), Some(40.0)][dice.below(4)];
++        }
++        if dice.one_in(200) {
++            bench.auto.duck = !bench.auto.duck;
++        }
++        if dice.one_in(120) {
++            // A door opens or shuts, wherever the walker stands.
++            let shown = leaves.iter().filter(|_| dice.one_in(2)).cloned().collect();
++            bench.collision.set_door_obstacles(shown);
++        }
++        bench.viewing.yaw = if dice.one_in(20) {
++            dice.between(-7.0, 7.0)
++        } else {
++            bench.viewing.yaw
++        };
++        bench.viewing.look = dice.between(-1.5, 1.5);
++        let frame = match dice.below(60) {
++            0 => 0.0,
++            1 => 0.000_001,
++            2 => 0.5,
++            3 => dice.between(0.0, 3.0),
++            _ => usual,
++        };
++        let began = Instant::now();
++        let sent = bench.frame(Duration::from_secs_f32(frame));
++        let took = began.elapsed();
++        if took > Duration::from_millis(500) {
++            tally.add(
++                format!("a frame took over {} ms", took.as_millis() / 500 * 500),
++                seed,
++            );
++            if loud {
++                println!(
++                    "tick {tick}: {took:?} for a frame of {frame} s at {}",
++                    bench.origin()
++                );
++            }
++        }
++        for command in sent {
++            if let Some(request) = moved(command.clone()) {
++                let at = request.command.position;
++                if ![at.x, at.y, at.z, at.heading]
++                    .iter()
++                    .all(|part| part.is_finite())
++                {
++                    tally.add("asks for a place that is no number", seed);
++                }
++                waiting.push(request);
++            } else if let Some(turned) = stepped(command)
++                && let StepCommand::Turn { heading, .. } = turned.command
++            {
++                if !heading.is_finite() {
++                    tally.add("turns to a heading that is no number", seed);
++                }
++                bench.accept_turn(turned.stamp, heading);
++            }
++        }
++        // The session answers at once, late or not at all.
++        if !dice.one_in(8) {
++            for request in std::mem::take(&mut waiting) {
++                match dice.below(30) {
++                    0 => bench.refuse(&request, "test"),
++                    1 => (),
++                    _ => bench.accept(&request),
++                }
++            }
++        }
++        if !bench.origin().is_finite() || !bench.drawn.translation.is_finite() {
++            tally.add("stands at a place that is no number", seed);
++            break;
++        }
++    }
++    let far = bench.origin().distance(start);
++    tally.add(
++        if far < 1.0 {
++            "keys: hardly moved"
++        } else {
++            "keys: moved"
++        },
++        seed,
++    );
++
++    // Along a script's route.
++    if !shaped || !scene.doors.is_empty() {
++        return;
++    }
++    let sizes = Settings {
++        cell_size: 0.25,
++        tile: 16.0,
++        steps_over: 1.9,
++        ..Settings::walker(6.0)
++    };
++    let cancel = AtomicBool::new(false);
++    for _ in 0..2 {
++        let (mesh, _) = NavMesh::build_in(&scene.ground, Some(&world), &sizes, 1, &cancel).unwrap();
++        let goal = spot(&mut dice);
++        let mut bench = build(&mut dice);
++        bench.client = InstalledClient::Titanium;
++        bench.controls.granted.speed = Some([20.0, 29.6][dice.below(2)]);
++        if dice.one_in(3) {
++            bench.script.drops = Some((Arc::default(), dice.one_in(2)));
++        }
++        let frame = [0.016_667, 0.05, 0.1][dice.below(3)];
++        let policy = bench.script.drops.as_ref().map(|(_, harm)| *harm);
++        let speed = bench.controls.granted.speed;
++        let began = Instant::now();
++        let end = catch_unwind(AssertUnwindSafe(|| {
++            followed(
++                bench,
++                (mesh, &bare),
++                goal,
++                Duration::from_secs_f32(frame),
++                eq_client_core::movement::Leap::over_any_gap,
++                |bench, feet| {
++                    assert!(feet.is_finite(), "no number");
++                    if loud {
++                        let peak = bench.controls.vertical.airborne.as_ref().map(|at| at.peak());
++                        let stride = &bench.script.stride;
++                        println!(
++                            "  at {feet} airborne {peak:?} stride {:?} over {:?} acts {:?}",
++                            stride.end, stride.over, bench.script.acts
++                        );
++                    }
++                },
++            )
++        }));
++        if loud {
++            println!("walk from {start} to {goal}: {:?}", end.as_ref().ok());
++        }
++        if loud && end.is_err() {
++            let last = LAST.with(|last| last.borrow().clone());
++            println!("  PANIC {last}");
++            println!("  drops {policy:?} frame {frame} speed {speed:?}");
++            for tri in &scene.ground {
++                println!("  tri {tri:?}");
++            }
++        }
++        match end {
++            Ok(Ok(_)) => tally.add("walk: arrived", seed),
++            Ok(Err(why)) => {
++                let why: String = why
++                    .chars()
++                    .take_while(|at| at.is_alphabetic() || *at == ' ')
++                    .collect();
++                tally.add(format!("walk: {why}"), seed);
++            }
++            Err(_) => {
++                let what = LAST.with(|last| last.borrow().clone());
++                let what: String = what
++                    .split(" at ")
++                    .next()
++                    .unwrap_or("")
++                    .chars()
++                    .take(160)
++                    .collect();
++                tally.add(format!("WALK PANIC {what}"), seed);
++            }
++        }
++        if began.elapsed() > Duration::from_secs(20) {
++            tally.add("a walk took over 20 s", seed);
++        }
++    }
++    let _ = (ActSet::NONE, ScriptWalk::None);
++}
++
++fn flipped(
++    settings: &eq_client_core::qol::Settings,
++    fix: eq_client_core::qol::Fix,
++) -> eq_client_core::qol::Settings {
++    let mut settings = settings.clone();
++    settings.set(fix, !settings.on(fix));
++    settings
++}
++
++/// `SECONDS`, `THREADS`, `FIRST` (seed), or `ONE` seed told in full.
++#[test]
++#[ignore = "local only"]
++fn random_walkers() {
++    let number = |name: &str, or: u64| {
++        std::env::var(name)
++            .ok()
++            .and_then(|value| value.parse().ok())
++            .unwrap_or(or)
++    };
++    let tally = Tally::default();
++    std::panic::set_hook(Box::new(|info| {
++        LAST.with(|last| {
++            let words = info
++                .payload()
++                .downcast_ref::<String>()
++                .cloned()
++                .or_else(|| {
++                    info.payload()
++                        .downcast_ref::<&str>()
++                        .map(|at| (*at).to_owned())
++                })
++                .unwrap_or_default();
++            let place = info.location().map(ToString::to_string).unwrap_or_default();
++            *last.borrow_mut() = format!("{place}: {words}");
++        });
++    }));
++    let one = number("ONE", u64::MAX);
++    let run = |seed: u64, loud: bool| {
++        let began = Instant::now();
++        if catch_unwind(AssertUnwindSafe(|| run_seed(seed, &tally, loud))).is_err() {
++            let what = LAST.with(|last| last.borrow().clone());
++            tally.add(format!("PANIC {what}"), seed);
++        }
++        if began.elapsed() > Duration::from_secs(30) {
++            tally.add("a seed took over 30 s", seed);
++        }
++        tally.add("scenes", seed);
++    };
++    if one == u64::MAX {
++        let (seconds, threads) = (number("SECONDS", 20), number("THREADS", 4));
++        let next = AtomicU64::new(number("FIRST", 0));
++        let until = Instant::now() + Duration::from_secs(seconds);
++        std::thread::scope(|scope| {
++            for _ in 0..threads {
++                scope.spawn(|| {
++                    while Instant::now() < until {
++                        run(next.fetch_add(1, Ordering::Relaxed), false);
++                    }
++                });
++            }
++        });
++    } else {
++        run(one, true);
++    }
++    let _ = std::panic::take_hook();
++    for (what, (count, first)) in tally.0.lock().unwrap().iter() {
++        println!("{count:>8}  {what}  (first seed {first})");
++    }
++    for (what, seeds) in tally.1.lock().unwrap().iter() {
++        println!("SEEDS {what}: {seeds:?}");
++    }
++}
+diff --git a/crates/eq-client-movement/src/bench/scene_lab.rs b/crates/eq-client-movement/src/bench/scene_lab.rs
+new file mode 100644
+index 00000000..37556c93
+--- /dev/null
++++ b/crates/eq-client-movement/src/bench/scene_lab.rs
+@@ -0,0 +1,355 @@
++//! LOCAL ONLY: random scenes of floors, blocks, ramps, stairs, ladders, walls,
++//! doors, lifts, pads, water and broken triangles.
++#![allow(clippy::all, clippy::pedantic, dead_code)]
++use glam::Vec3;
++use std::ops::Range;
++
++/// The top and the four sides of a box.
++pub fn block(low: Vec3, high: Vec3) -> Vec<Tri> {
++    let ring = [
++        Vec3::new(low.x, low.y, low.z),
++        Vec3::new(high.x, low.y, low.z),
++        Vec3::new(high.x, low.y, high.z),
++        Vec3::new(low.x, low.y, high.z),
++    ];
++    let up = |at: Vec3| at.with_y(high.y);
++    let mut faces = quad(up(ring[0]), up(ring[3]), up(ring[2]), up(ring[1])).to_vec();
++    for side in 0..4 {
++        let (a, b) = (ring[side], ring[(side + 1) % 4]);
++        faces.extend(quad(a, up(a), up(b), b));
++    }
++    faces
++}
++
++pub type Tri = [[f32; 3]; 3];
++
++pub struct Dice(pub u64);
++impl Dice {
++    pub fn new(seed: u64) -> Self {
++        Self((seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03) | 1)
++    }
++    pub fn roll(&mut self) -> u64 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
++    }
++    pub fn unit(&mut self) -> f32 {
++        (self.roll() >> 40) as f32 / (1_u64 << 24) as f32
++    }
++    pub fn between(&mut self, low: f32, high: f32) -> f32 {
++        low + (high - low) * self.unit()
++    }
++    pub fn below(&mut self, count: usize) -> usize {
++        (self.roll() >> 33) as usize % count
++    }
++    pub fn one_in(&mut self, count: usize) -> bool {
++        self.below(count) == 0
++    }
++    /// A place within the span, often on a round number.
++    pub fn at(&mut self, low: f32, high: f32) -> f32 {
++        let place = self.between(low, high);
++        match self.below(5) {
++            0 => place.round(),
++            1 => (place / 4.0).round() * 4.0,
++            2 => (place / 16.0).round() * 16.0,
++            _ => place,
++        }
++    }
++    pub fn spot(&mut self, reach: f32, low: f32, high: f32) -> Vec3 {
++        Vec3::new(
++            self.at(-reach, reach),
++            self.at(low, high),
++            self.at(-reach, reach),
++        )
++    }
++}
++
++pub fn quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [Tri; 2] {
++    [[a, b, c], [a, c, d]].map(|corners| corners.map(|at| at.to_array()))
++}
++
++/// A box with all its six sides, facing out.
++pub fn solid(low: Vec3, high: Vec3) -> Vec<Tri> {
++    let mut faces = block(low, high);
++    let at = |x: f32, z: f32| Vec3::new(x, low.y, z);
++    faces.extend(quad(
++        at(low.x, low.z),
++        at(high.x, low.z),
++        at(high.x, high.z),
++        at(low.x, high.z),
++    ));
++    faces
++}
++
++pub const REACH: f32 = 32.0;
++
++pub struct Scene {
++    pub ground: Vec<Tri>,
++    pub ladders: Vec<Range<u32>>,
++    pub water: Vec<(Vec3, Vec3, bool)>,
++    pub doors: Vec<(u8, Vec<Tri>)>,
++    pub lifts: Vec<(Vec3, Vec<Tri>, f32)>,
++    pub pads: Vec<(Vec3, Vec3)>,
++    pub shift: Vec3,
++}
++
++pub fn scene(dice: &mut Dice) -> Scene {
++    let mut ground: Vec<Tri> = Vec::new();
++    let mut heights = vec![0.0];
++    match dice.below(5) {
++        0 => {
++            let at = |x: f32, z: f32| Vec3::new(x * REACH, 0.0, z * REACH);
++            ground.extend(quad(
++                at(-1.0, -1.0),
++                at(-1.0, 1.0),
++                at(1.0, 1.0),
++                at(1.0, -1.0),
++            ));
++        }
++        1 | 2 => {
++            // A field of hills, some of its squares missing.
++            let side = [4.0, 8.0, 16.0][dice.below(3)];
++            let rough = dice.between(0.0, 14.0);
++            let count = (2.0 * REACH / side) as usize;
++            let mut level = vec![vec![0.0_f32; count + 1]; count + 1];
++            for row in &mut level {
++                for at in row {
++                    *at = dice.at(-rough, rough);
++                    if dice.one_in(6) {
++                        *at = 0.0;
++                    }
++                }
++            }
++            let holes = 3 + dice.below(20);
++            for i in 0..count {
++                for j in 0..count {
++                    if dice.one_in(holes) {
++                        continue;
++                    }
++                    let at = |i: usize, j: usize| {
++                        Vec3::new(
++                            i as f32 * side - REACH,
++                            level[i][j],
++                            j as f32 * side - REACH,
++                        )
++                    };
++                    ground.extend(quad(at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)));
++                }
++            }
++        }
++        3 => {
++            // Platforms only.
++            for _ in 0..3 + dice.below(8) {
++                let low = dice.spot(REACH, -10.0, 20.0);
++                let size = Vec3::new(dice.at(2.0, 24.0), dice.at(0.5, 6.0), dice.at(2.0, 24.0));
++                heights.push(low.y + size.y);
++                ground.extend(solid(low, low + size.max(Vec3::splat(0.01))));
++            }
++        }
++        _ => {
++            // Strips with gaps between them.
++            let mut x = -REACH;
++            while x < REACH {
++                let wide = dice.at(2.0, 20.0).max(0.5);
++                let y = if dice.one_in(3) {
++                    dice.at(-6.0, 6.0)
++                } else {
++                    0.0
++                };
++                heights.push(y);
++                let low = Vec3::new(x, y - 3.0, -REACH);
++                ground.extend(solid(low, Vec3::new(x + wide, y, REACH)));
++                x += wide + dice.at(0.0, 14.0).max(0.0);
++            }
++            if dice.one_in(2) {
++                let at = |x: f32, z: f32| Vec3::new(x * REACH, -25.0, z * REACH);
++                ground.extend(quad(
++                    at(-1.0, -1.0),
++                    at(-1.0, 1.0),
++                    at(1.0, 1.0),
++                    at(1.0, -1.0),
++                ));
++            }
++        }
++    }
++    let mut ladders = Vec::new();
++    let mut water = Vec::new();
++    let mut doors = Vec::new();
++    let mut lifts = Vec::new();
++    let mut pads = Vec::new();
++    for _ in 0..dice.below(16) {
++        let level = heights[dice.below(heights.len())];
++        match dice.below(15) {
++            0..=2 => {
++                let mut low = dice.spot(REACH, level - 1.0, level + 6.0);
++                if dice.one_in(2) {
++                    low.y = level;
++                }
++                let size = Vec3::new(dice.at(0.0, 14.0), dice.at(0.0, 14.0), dice.at(0.0, 14.0));
++                heights.push(low.y + size.y);
++                ground.extend(solid(low, low + size));
++            }
++            3 => {
++                // A ramp.
++                let from = dice.spot(REACH, level, level);
++                let run = Vec3::new(dice.at(-20.0, 20.0), dice.at(-16.0, 16.0), 0.0);
++                let wide = Vec3::Z * dice.at(1.0, 10.0);
++                let (a, b) = if run.x > 0.0 {
++                    (from, from + run)
++                } else {
++                    (from + run, from)
++                };
++                heights.push(level + run.y);
++                ground.extend(quad(a, a + wide, b + wide, b));
++            }
++            4 => {
++                // Stairs.
++                let (rise, tread) = (dice.between(0.3, 4.0), dice.between(0.3, 5.0));
++                let foot = dice.spot(REACH, level, level);
++                let wide = dice.between(1.0, 10.0);
++                for step in 0..2 + dice.below(10) {
++                    let step = step as f32;
++                    let low = foot + Vec3::new(step * tread, 0.0, 0.0);
++                    ground.extend(solid(
++                        low,
++                        low + Vec3::new(tread, (step + 1.0) * rise, wide),
++                    ));
++                    heights.push(level + (step + 1.0) * rise);
++                }
++            }
++            5 => {
++                // Loose triangles, some of them flat, tiny or needles.
++                for _ in 0..1 + dice.below(12) {
++                    let a = dice.spot(REACH, level - 4.0, level + 8.0);
++                    let small = [0.0, 0.001, 0.1, 1.0, 10.0, 40.0][dice.below(6)];
++                    let mut b = a + dice.spot(1.0, -1.0, 1.0) * small;
++                    let c = a + dice.spot(1.0, -1.0, 1.0) * small;
++                    match dice.below(6) {
++                        0 => b = a,
++                        1 => b = a.lerp(c, dice.unit()),
++                        2 => b = c + Vec3::splat(1e-4),
++                        _ => (),
++                    }
++                    ground.push([a, b, c].map(|at| at.to_array()));
++                }
++            }
++            6 => {
++                // A ceiling.
++                let low = dice.spot(REACH, level + 1.0, level + 9.0);
++                let size = Vec3::new(dice.at(1.0, 30.0), 0.5, dice.at(1.0, 30.0));
++                ground.extend(solid(low, low + size));
++            }
++            7 => {
++                // A thin wall, with a doorway and perhaps a door.
++                let x = dice.at(-REACH, REACH);
++                let (gap, wide) = (dice.at(-REACH, REACH), dice.at(0.2, 8.0));
++                let thick = dice.between(0.0, 1.0);
++                let part = |from: f32, to: f32, ground: &mut Vec<Tri>| {
++                    if to > from {
++                        ground.extend(solid(
++                            Vec3::new(x, level, from),
++                            Vec3::new(x + thick, level + 12.0, to),
++                        ));
++                    }
++                };
++                part(-REACH, gap, &mut ground);
++                part(gap + wide, REACH, &mut ground);
++                if dice.one_in(2) {
++                    let id = doors.len() as u8 + 1;
++                    let leaf = solid(
++                        Vec3::new(x, level, gap),
++                        Vec3::new(x + thick.max(0.05), level + 10.0, gap + wide),
++                    );
++                    doors.push((id, leaf));
++                }
++            }
++            8 | 9 => {
++                // A ladder at a block's side.
++                let foot = dice.spot(REACH, level, level);
++                let high = dice.at(3.0, 40.0).max(0.5);
++                let top = foot + Vec3::new(dice.at(3.0, 16.0), high, dice.at(3.0, 16.0));
++                ground.extend(solid(foot, top));
++                heights.push(level + high);
++                let first = ground.len() as u32;
++                let (out, wide) = (dice.between(0.05, 1.5), dice.between(0.5, 4.0));
++                let rungs = dice.one_in(2);
++                if rungs {
++                    let mut y = foot.y;
++                    while y < top.y + 1.0 {
++                        let low = Vec3::new(foot.x - out, y, foot.z + 1.0);
++                        ground.extend(solid(low, low + Vec3::new(out, 0.2, wide)));
++                        y += dice.between(0.6, 2.5);
++                    }
++                } else {
++                    let low = Vec3::new(foot.x - out, foot.y, foot.z + 1.0);
++                    let over = dice.at(-2.0, 4.0);
++                    ground.extend(solid(
++                        low,
++                        low + Vec3::new(out, (high + over).max(0.1), wide),
++                    ));
++                }
++                ladders.push(first..ground.len() as u32);
++            }
++            10 | 11 => {
++                let low = dice.spot(REACH, level - 20.0, level - 1.0);
++                let size = Vec3::new(dice.at(4.0, 64.0), 0.0, dice.at(4.0, 64.0));
++                let top = dice.at(low.y, level + 6.0);
++                water.push((low, (low + size).with_y(top), dice.one_in(6)));
++            }
++            12 => {
++                let deck = dice.spot(REACH, level, level);
++                let wide = Vec3::new(dice.at(2.0, 14.0), 0.5, dice.at(2.0, 14.0));
++                lifts.push((deck, solid(deck, deck + wide), dice.at(-30.0, 40.0)));
++            }
++            13 => pads.push((
++                dice.spot(REACH, level, level),
++                dice.spot(REACH, level, level + 6.0),
++            )),
++            _ => {
++                // Triangles that are there twice, or turned round.
++                for _ in 0..dice.below(6) {
++                    if ground.is_empty() {
++                        break;
++                    }
++                    let [a, b, c] = ground[dice.below(ground.len())];
++                    ground.push(if dice.one_in(2) { [a, b, c] } else { [a, c, b] });
++                }
++            }
++        }
++    }
++    let shift = match dice.below(6) {
++        0 => dice.spot(8_000.0, -2_000.0, 2_000.0),
++        1 => dice.spot(30_000.0, -10_000.0, 10_000.0),
++        _ => Vec3::ZERO,
++    };
++    let moved = |triangles: &mut Vec<Tri>| {
++        for triangle in triangles {
++            *triangle = triangle.map(|at| (Vec3::from_array(at) + shift).to_array());
++        }
++    };
++    moved(&mut ground);
++    for (_, leaf) in &mut doors {
++        moved(leaf);
++    }
++    for (at, deck, _) in &mut lifts {
++        *at += shift;
++        moved(deck);
++    }
++    for pad in &mut pads {
++        *pad = (pad.0 + shift, pad.1 + shift);
++    }
++    for at in &mut water {
++        at.0 += shift;
++        at.1 += shift;
++    }
++    Scene {
++        ground,
++        ladders,
++        water,
++        doors,
++        lifts,
++        pads,
++        shift,
++    }
++}

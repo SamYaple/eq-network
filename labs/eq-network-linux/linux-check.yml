@@ -1,0 +1,57 @@
+# Only for a branch of this name in a fork: checks a branch on Linux and
+# Windows, also with a computer that loses its network for a while.
+name: Linux check
+on:
+  push:
+    branches: [linux-check]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: "offered bags", on: ubuntu-latest, names: "offered" }
+          - { job: "offered bags, broken", on: ubuntu-latest, names: "offer-m-old offer-m-trailing offer-m-one-length offer-m-kind-is-class offer-m-fails" }
+          - { job: "camp wait", on: ubuntu-latest, names: "camps" }
+          - { job: "camp wait, broken", on: ubuntu-latest, names: "camp-m-old camp-m-closes-anyway camp-m-everywhere camp-m-every-exit camp-m-short camp-m-quits camp-m-no-pause camp-m-pause-short camp-m-pause-quits" }
+          - { job: "camp wait, Windows", on: windows-latest, windows: "cd237c8d1f724a4b1124df392299c2583aab44a2" }
+    name: ${{ matrix.job }}
+    runs-on: ${{ matrix.on }}
+    timeout-minutes: 60
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Toolchain
+        run: rustup toolchain install 1.99.0 --profile minimal -c clippy,rustfmt && rustup default 1.99.0
+      - name: Check
+        env:
+          NAMES: ${{ matrix.names }}
+          LAB: ${{ matrix.lab }}
+          WINDOWS: ${{ matrix.windows }}
+        run: |
+          set +e
+          cp -r .github/linux-check "$RUNNER_TEMP/check"
+          for name in $NAMES; do bash "$RUNNER_TEMP/check/check.sh" "$name"; done
+          for name in $LAB; do bash "$RUNNER_TEMP/check/rdplab/lab.sh" "$name" closing; done
+          if [ -n "$WINDOWS" ]; then
+            git checkout -q --force --detach "$WINDOWS"
+            echo "=== $(git rev-parse HEAD) on Windows, $(rustc --version)"
+            cargo clippy --workspace --all-targets --all-features -- -D warnings
+            echo "=== exit $? after $SECONDS s: clippy"
+            cargo test --workspace --all-targets --all-features --no-fail-fast
+            echo "=== exit $? after $SECONDS s: tests"
+          fi
+          exit 0

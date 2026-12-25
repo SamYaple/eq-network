@@ -1,0 +1,48 @@
+# Only for a branch of this name in a fork: the same random scenes and ways on two versions
+# of the route search, one line for each way, so that both can be compared.
+name: Routes compare
+on:
+  push:
+    branches: [routes-check]
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { what: before, commit: 89b2b749dd82ec339e66bd0bcdbbd6d476b88719 }
+          - { what: draft, commit: f8d04b84578a8d601aa6a596082410da73688338 }
+    name: ${{ matrix.what }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
+      - name: The version to check, with the labs in it
+        run: |
+          set -x
+          git fetch -q --depth 1 https://github.com/eq-p99-tools/eq-client.git ${{ matrix.commit }}
+          git worktree add -q ../version FETCH_HEAD
+          to=../version/crates/eq-client-core/src/movement
+          cp crates/eq-client-core/src/movement/navmesh/{routes_lab,scene_lab}.rs $to/navmesh/
+          printf '#[cfg(test)]\nmod routes_lab;\n#[cfg(test)]\nmod scene_lab;\n' >> $to/navmesh.rs
+          git -C ../version status --short
+      - name: Random runs
+        run: |
+          set +e
+          cd ../version
+          args="--locked --config profile.dev.package.eq-client-core.opt-level=2 -p eq-client-core --lib random_routes"
+          cargo test $args --no-run; echo "== $?: build"
+          env SECONDS=3000 THREADS=4 FIRST=0 COUNT=3000 LIST=1 cargo test $args -- --ignored --nocapture
+          echo "== $?: done"
+          exit 0

@@ -1,0 +1,51 @@
+name: Rust and UI checks
+
+on:
+  push:
+    branches: [rust, main]
+  pull_request:
+    branches: [rust, main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ninjalooter-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: >-
+          ${{ fromJSON(vars.ENABLE_MACOS == 'true' &&
+              '["ubuntu-24.04","windows-latest","macos-latest"]' ||
+              '["ubuntu-24.04","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          # The Windows differential test extracts the pinned Python reference.
+          fetch-depth: ${{ runner.os == 'Windows' && '0' || '1' }}
+      - uses: eq-p99-tools/release-workflows/actions/rust-ci@v1
+        with:
+          components: rustfmt,clippy
+          cache-branch: rust
+      - uses: eq-p99-tools/release-workflows/actions/tauri-frontend@v1
+        with:
+          manager: pnpm
+          check: 'true'
+      - name: Compare complete table rows against Qt
+        if: runner.os == 'Windows'
+        run: node scripts/check-rows.mjs
+      - uses: eq-p99-tools/release-workflows/actions/tauri-checks@v1
+        with:
+          linux-audio-xdo: 'true'
+      - name: Compare live raids, interactions and screenshots against Qt
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install .
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/parity/run.py

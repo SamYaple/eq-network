@@ -1,0 +1,51 @@
+# Only for a branch of this name in a fork: every check that AGENTS.md lists, on Linux
+# and on Windows, for the commit below this one.
+name: Branch check
+on:
+  push:
+    branches: [branch-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Tools
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -q
+            sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev
+          fi
+          rustup toolchain install 1.99.0 --profile minimal -c clippy,rustfmt --no-self-update && rustup default 1.99.0
+          git checkout -q HEAD^ && git log --oneline -1
+      - name: All checks
+        run: |
+          set +e
+          step() { "$@"; echo "== $?: $*"; }
+          step cargo fmt --all --check
+          step cargo test --workspace --locked --no-fail-fast
+          step cargo test -p eq-client-movement --locked
+          step cargo clippy --workspace --all-targets --locked -- -D warnings
+          step cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS='-D warnings' step cargo doc --workspace --no-deps --locked
+          git status --short | head
+          exit 0

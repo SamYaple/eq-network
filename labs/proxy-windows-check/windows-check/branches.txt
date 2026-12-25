@@ -1,0 +1,3 @@
+update-vulnerable-packages 2b47ac2f4775e4bc9caa55b1ff19f6af765005ea
+unverified-rsa ddd3e1ccc6f27f45726b6d1c38d34b8c517dd944
+restore-eqhost-on-every-exit 8caf5b697b23a280089e517e14a0bbccf6af812b

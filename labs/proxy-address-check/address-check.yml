@@ -1,0 +1,43 @@
+# Only for a branch of this name in a fork: does the proxy still reach the
+# login server after the computer's address changed?
+name: Address check
+on:
+  push:
+    branches: [address-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check
+        run: |
+          [Environment]::OSVersion.VersionString
+          New-Item -ItemType Directory -Force C:\check | Out-Null
+          Copy-Item .github/address-check/* C:\check
+          $arguments = @()
+          foreach ($version in @('before=4ad4551', 'after=dc6665c')) {
+            $label, $commit = $version -split '='
+            git checkout --quiet --force --detach $commit
+            Copy-Item C:\check\lab.rs crates/runtime/tests/lab.rs
+            $said = cargo test -p runtime --test lab --locked --no-run 2>&1 | Out-String
+            $built = [regex]::Match($said, 'Executable .*\((.*)\)').Groups[1].Value
+            if (-not $built) { $said }
+            Copy-Item $built "C:\check\$label.exe"
+            $arguments += "$label=C:\check\$label.exe"
+          }
+          python -u C:\check\check.py @arguments
+          exit 0

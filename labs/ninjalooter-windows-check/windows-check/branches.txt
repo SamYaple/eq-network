@@ -1,0 +1,6 @@
+rust c99edcbdca2ca110bc44bb5748d663fd51f133b5
+who-line-formats 70ab335b65d2821d87a0aaa90a7bf688a0d5e42f
+logs-that-start-over 9c195b43fcce53c36922452417bcdafea7cc7074
+settings-encoding 984be615651d3776a0f0ba1e79d78226add6cbbf
+own-kills 9bde9c56ad5a5be4fb798ca5ce00250de04da282
+log-autoscroll f40c5dcd9d77e049e55868b14a8b54ed1f31fce8

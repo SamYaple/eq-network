@@ -1,0 +1,47 @@
+# Only for a branch of this name in a fork: runs the tests on Windows, with and
+# without the branches that are merged here.
+name: Windows check
+on:
+  push:
+    branches: [windows-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        code: [main, branches]
+    runs-on: windows-latest
+    timeout-minutes: 180
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Render tests, several times
+        run: |
+          rustup toolchain install 1.99.0 --profile minimal --component clippy --no-self-update
+          rustup default 1.99.0
+          Copy-Item .github/windows-check/render.ps1 $env:RUNNER_TEMP
+          if ('${{ matrix.code }}' -eq 'main') { git checkout --quiet --force --detach f5524ce535d47d5da947e0764031c410f204e07b }
+          git log --oneline -1
+          & "$env:RUNNER_TEMP\render.ps1" -Times 6
+          exit 0
+      - name: All tests
+        if: matrix.code == 'branches'
+        run: |
+          function Step([string[]]$line) { & $line[0] $line[1..($line.Length - 1)]; "== ${LASTEXITCODE}: $line" }
+          Step @('cargo', 'test', '--workspace', '--locked', '--no-fail-fast')
+          Step @('cargo', 'test', '-p', 'eq-client-movement', '--locked')
+          Step @('cargo', 'clippy', '--workspace', '--all-targets', '--locked', '--', '-D', 'warnings')
+          exit 0

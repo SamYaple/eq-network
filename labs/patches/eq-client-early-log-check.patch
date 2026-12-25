@@ -1,0 +1,517 @@
+diff --git a/.github/workflows/early-log-check.yml b/.github/workflows/early-log-check.yml
+new file mode 100644
+index 00000000..56bbfbd0
+--- /dev/null
++++ b/.github/workflows/early-log-check.yml
+@@ -0,0 +1,105 @@
++# Only for a branch of this name in a fork: starts the built client with login-servers files
++# it cannot read and looks into its log, then runs the checks.
++name: Early log check
++on:
++  push:
++    branches: [early-log-check]
++permissions:
++  contents: read
++env:
++  CARGO_TERM_COLOR: never
++  CARGO_INCREMENTAL: 0
++  CARGO_PROFILE_DEV_DEBUG: 0
++  CARGO_PROFILE_TEST_DEBUG: line-tables-only
++jobs:
++  start:
++    strategy:
++      fail-fast: false
++      matrix:
++        os: [ubuntu-latest, windows-latest]
++    name: start on ${{ matrix.os }}
++    runs-on: ${{ matrix.os }}
++    timeout-minutes: 80
++    continue-on-error: true
++    defaults:
++      run:
++        shell: bash
++    steps:
++      - uses: actions/checkout@v7.0.1
++        with:
++          persist-credentials: false
++      - name: Tools
++        run: |
++          if [ "$RUNNER_OS" = Linux ]; then
++            sudo apt-get update -q
++            sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev xvfb xauth \
++              mesa-vulkan-drivers libxkbcommon-x11-0 libx11-xcb1 libxcursor1 libxi6 libxrandr2 libwayland-client0
++          fi
++          rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
++      - name: Build
++        run: cargo build --locked -p eq-client
++      - name: Start with each file
++        run: |
++          set +e
++          mkdir -p game && : > game/ecommons.s3d
++          start() {
++            name=$1
++            mkdir -p "settings-$name"
++            cat > "settings-$name/login-servers.txt"
++            cp "settings-$name/login-servers.txt" "before-$name"
++            if [ "$RUNNER_OS" = Linux ]; then
++              xvfb-run -a timeout 45 target/debug/eq-client --eq-dir game --settings-dir "settings-$name" > "out-$name" 2>&1
++            else
++              timeout 45 target/debug/eq-client.exe --eq-dir game --settings-dir "settings-$name" > "out-$name" 2>&1
++            fi
++            echo "=== $name: status $?"
++            ls "settings-$name"
++            head -n 14 "settings-$name/eq-client.log" | cut -c1-220
++            echo "--- lines about the file in the log: $(grep -c "Cannot read the login servers" "settings-$name/eq-client.log")"
++            cmp "settings-$name/login-servers.txt" "before-$name" && echo "--- the file is as it was"
++            tail -n 5 "out-$name" | cut -c1-220
++          }
++          printf '# eq-client login servers v2\n[P99]\ntype = p99\n' | start newer
++          printf '[P99]\ntype = p99\ninstallation = C:\\Spiele\\f\xfcr P99\n' | start latin
++          printf '# eq-client login servers v1\n\n[P99]\ntype = p99\n' | start good
++          exit 0
++  checks:
++    runs-on: ubuntu-latest
++    timeout-minutes: 90
++    continue-on-error: true
++    steps:
++      - uses: actions/checkout@v7.0.1
++        with:
++          persist-credentials: false
++      - name: Tools
++        run: |
++          sudo apt-get update -q
++          sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev
++          rustup toolchain install 1.99.0 --profile minimal -c clippy,rustfmt && rustup default 1.99.0
++      - name: All checks
++        run: |
++          set +e
++          step() { "$@"; echo "== $?: $*"; }
++          step cargo fmt --all --check
++          step cargo test --workspace --locked --no-fail-fast
++          step cargo test -p eq-client-movement --locked
++          step cargo clippy --workspace --all-targets --locked -- -D warnings
++          step cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
++          RUSTDOCFLAGS='-D warnings' step cargo doc --workspace --no-deps --locked
++          exit 0
++      - name: The test with the warning logged too early
++        run: |
++          set +e
++          python3 -I - <<'PY'
++          from pathlib import Path
++          p = Path("crates/eq-client-render/src/lib.rs")
++          t = p.read_text()
++          loop = '    for warning in &settings.early_warnings {\n        warn!("{warning}");\n    }\n'
++          start = "    app.add_plugins(platform(\n"
++          assert t.count(loop) == 1 and t.count(start) == 1
++          early = loop.replace("settings.early", "app.world().resource::<ViewerSettings>().0.early")
++          p.write_text(t.replace(loop, "").replace(start, early + start))
++          PY
++          git diff --stat
++          cargo test --locked -p eq-client-render --lib -- what_went_wrong; echo "== $?: must fail"
++          exit 0
+diff --git a/Cargo.lock b/Cargo.lock
+index 0cb10522..9a132c94 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2708,6 +2708,7 @@ dependencies = [
+  "eq-client-core",
+  "eq-client-crash",
+  "eq-client-render",
++ "eq-client-state",
+  "eq-network",
+  "find-msvc-tools",
+  "flate2",
+diff --git a/apps/eq-client/Cargo.toml b/apps/eq-client/Cargo.toml
+index 2a6b378f..f66528dd 100644
+--- a/apps/eq-client/Cargo.toml
++++ b/apps/eq-client/Cargo.toml
+@@ -18,6 +18,7 @@ eq-client-assets.workspace = true
+ eq-client-core.workspace = true
+ eq-client-crash.workspace = true
+ eq-client-render.workspace = true
++eq-client-state.workspace = true
+ sysinfo.workspace = true
+ tracing.workspace = true
+ zeroize.workspace = true
+diff --git a/apps/eq-client/src/main.rs b/apps/eq-client/src/main.rs
+index fa325160..8a35f7d8 100644
+--- a/apps/eq-client/src/main.rs
++++ b/apps/eq-client/src/main.rs
+@@ -890,6 +890,10 @@ fn main() {
+         )
+         .unwrap_or_else(|error| start_failure::end(2, error))
+     });
++    let early_warnings = start
++        .iter()
++        .filter_map(|(presets, _)| presets.unread.clone())
++        .collect();
+     let protocol = start
+         .as_ref()
+         .map(|(presets, launch)| presets.list[launch.preset].protocol);
+@@ -948,6 +952,7 @@ fn main() {
+         (eq_directory, zone_layout, settings),
+         (script, script_follow),
+         (local, display),
++        early_warnings,
+     );
+     let exit = run_reported(|| eq_client_render::run(zone, character, config, source));
+     tracing::info!("The client ends with status {exit}");
+@@ -1194,9 +1199,11 @@ fn viewer_config(
+     ),
+     (script, script_follow): ScriptInput,
+     (local, display): (bool, DisplaySnapshot),
++    early_warnings: Vec<String>,
+ ) -> ViewerConfig {
+     ViewerConfig {
+         build_identity: Some(BUILD_IDENTITY),
++        early_warnings,
+         shader_compiler: SHADER_COMPILER.map(eq_client_render::PackedCompiler),
+         estimate_titanium_resources: crate::generations::installed(client.unwrap_or_default())
+             .estimates_resources,
+diff --git a/apps/eq-client/src/presets.rs b/apps/eq-client/src/presets.rs
+index d714fc0c..a731f9ce 100644
+--- a/apps/eq-client/src/presets.rs
++++ b/apps/eq-client/src/presets.rs
+@@ -5,9 +5,11 @@
+ //! remember the last account and world used and the installation each
+ //! needs, never a password.
+ use eq_client_core::atomic_file;
++use eq_client_state::profile_files::check_version;
+ use eq_network::client::ServerProtocol;
+ use std::{
+     fmt::Write as _,
++    io,
+     path::{Path, PathBuf},
+ };
+ 
+@@ -65,9 +67,10 @@ pub struct Presets {
+     pub last: Option<String>,
+     /// The presets, in the file's order.
+     pub list: Vec<Preset>,
+-    /// Whether the file is there and could not be read, so that these
+-    /// presets, for this run only, are never saved over the player's own.
+-    unread: bool,
++    /// Why the file is there and could not be read, for the log, where that
++    /// is so: these presets, for this run only, are never saved over the
++    /// player's own.
++    pub unread: Option<String>,
+ }
+ 
+ impl Presets {
+@@ -96,7 +99,7 @@ impl Presets {
+         Self {
+             last,
+             list: seeds,
+-            unread: false,
++            unread: None,
+         }
+     }
+ 
+@@ -107,7 +110,7 @@ impl Presets {
+         let mut presets = Self {
+             last: None,
+             list: Vec::new(),
+-            unread: false,
++            unread: None,
+         };
+         let mut current: Option<Section> = None;
+         for line in text.lines().map(str::trim) {
+@@ -190,26 +193,27 @@ impl Presets {
+ 
+     /// The presets in the settings folder: the file there, or, without one,
+     /// the seeded presets, which are written there for the player to edit.
+-    /// Without a settings folder, or where the file there cannot be read,
+-    /// the seeded presets, kept nowhere.
++    /// Without a settings folder, or where the file there cannot be read, is
++    /// not UTF-8 text or is a newer client's, the seeded presets, kept
++    /// nowhere; `unread` then says why, as the log is not running yet.
+     pub fn load(directory: Option<&Path>, environment: &Endpoint) -> Self {
+         let Some(directory) = directory else {
+             return Self::seeded(environment);
+         };
+-        let presets = match std::fs::read(directory.join(FILE)) {
+-            Ok(bytes) => return Self::read(&String::from_utf8_lossy(&bytes)),
+-            Err(error) => {
+-                let mut presets = Self::seeded(environment);
+-                if error.kind() != std::io::ErrorKind::NotFound {
+-                    tracing::warn!(
+-                        "Cannot read the login servers' file, so nothing is saved to it: {error}"
+-                    );
+-                    presets.unread = true;
+-                }
+-                presets
+-            }
++        let read = std::fs::read_to_string(directory.join(FILE))
++            .and_then(|text| check_version(&text, HEADER).map(|()| text));
++        let error = match read {
++            Ok(text) => return Self::read(&text),
++            Err(error) => error,
+         };
+-        presets.save(Some(directory));
++        let mut presets = Self::seeded(environment);
++        if error.kind() == io::ErrorKind::NotFound {
++            presets.save(Some(directory));
++        } else {
++            presets.unread = Some(format!(
++                "Cannot read the login servers' file, so nothing is saved to it: {error}"
++            ));
++        }
+         presets
+     }
+ 
+@@ -217,7 +221,7 @@ impl Presets {
+     /// never leaves half a file. A failure is logged, and the presets live
+     /// on for this run.
+     pub fn save(&self, directory: Option<&Path>) {
+-        let Some(directory) = directory.filter(|_| !self.unread) else {
++        let Some(directory) = directory.filter(|_| self.unread.is_none()) else {
+             return;
+         };
+         let text = self.text();
+@@ -603,7 +607,7 @@ mod tests {
+         std::fs::write(&kept, "mine").unwrap();
+         let mut presets = Presets::load(Some(&directory), &Endpoint::default());
+         assert_eq!(presets.list.len(), 4, "this run still offers the seeds");
+-        assert!(presets.unread);
++        assert!(presets.unread.is_some());
+         presets.name_installation(0, Path::new("C:/EverQuest"));
+         presets.save(Some(&directory));
+         let names: Vec<_> = std::fs::read_dir(&directory)
+@@ -614,4 +618,33 @@ mod tests {
+         assert_eq!(std::fs::read_to_string(kept).unwrap(), "mine");
+         std::fs::remove_dir_all(&directory).unwrap();
+     }
++
++    #[test]
++    fn a_file_in_another_encoding_or_a_newer_format_is_never_replaced() {
++        let directory =
++            std::env::temp_dir().join(format!("eq-client-presets-format-{}", std::process::id()));
++        std::fs::create_dir_all(&directory).unwrap();
++        let file = directory.join(FILE);
++        for (theirs, reason) in [
++            (
++                &b"[P99]\ntype = p99\ninstallation = C:\\Spiele\\f\xfcr P99\n"[..],
++                "UTF-8",
++            ),
++            (&b"\xff\xfe[\0P\x009\x009\0]\0"[..], "UTF-8"),
++            (
++                &b"# eq-client login servers v2\n[P99]\ntype = p99\n"[..],
++                "a newer version of this client wrote it",
++            ),
++        ] {
++            std::fs::write(&file, theirs).unwrap();
++            let mut presets = Presets::load(Some(&directory), &Endpoint::default());
++            assert_eq!(presets.list.len(), 4, "this run still offers the seeds");
++            let unread = presets.unread.clone().unwrap();
++            assert!(unread.contains(reason), "{unread}");
++            presets.name_installation(0, Path::new("C:/EverQuest"));
++            presets.save(Some(&directory));
++            assert_eq!(std::fs::read(&file).unwrap(), theirs);
++        }
++        std::fs::remove_dir_all(&directory).unwrap();
++    }
+ }
+diff --git a/apps/eq-client/src/tests.rs b/apps/eq-client/src/tests.rs
+index d451f502..61fcbf03 100644
+--- a/apps/eq-client/src/tests.rs
++++ b/apps/eq-client/src/tests.rs
+@@ -571,6 +571,7 @@ fn graphics_startup_preserves_texture_order_separately_from_maps_and_ui() {
+             ),
+             (None, None),
+             (false, super::DisplaySnapshot::default()),
++            Vec::new(),
+         )
+     };
+     let defaults = config(Arguments::try_parse_from(["eq-client"]).unwrap());
+@@ -664,6 +665,7 @@ fn startup_restores_pack_orders_before_reading_overlapping_layers_and_textures()
+             ),
+             (None, None),
+             (false, super::DisplaySnapshot::default()),
++            Vec::new(),
+         )
+     };
+     let initial = start(&[]);
+diff --git a/crates/eq-client-render/src/assembly_tests.rs b/crates/eq-client-render/src/assembly_tests.rs
+index d92fc60d..9934bc07 100644
+--- a/crates/eq-client-render/src/assembly_tests.rs
++++ b/crates/eq-client-render/src/assembly_tests.rs
+@@ -75,27 +75,35 @@ fn assembled_with(launch: Launch, mut config: ViewerConfig) -> (App, Option<Far>
+             )
+         }
+     };
+-    let (mut app, final_status) =
+-        assemble(ui_replay::empty_zone(), None, config, source, |platform| {
+-            platform
+-                .set(RenderPlugin {
+-                    render_creation: WgpuSettings {
+-                        backends: None,
+-                        ..default()
+-                    }
+-                    .into(),
+-                    ..default()
+-                })
+-                .disable::<bevy::log::LogPlugin>()
+-                .disable::<bevy::winit::WinitPlugin>()
+-        })
+-        .expect("no script control directory was asked for");
++    let (mut app, final_status) = assemble(
++        ui_replay::empty_zone(),
++        None,
++        config,
++        source,
++        without_a_screen,
++    )
++    .expect("no script control directory was asked for");
+     assert!(final_status.is_none());
+     app.finish();
+     app.cleanup();
+     (app, far)
+ }
+ 
++/// The platform with no log, window or graphics card.
++fn without_a_screen(platform: PluginGroupBuilder) -> PluginGroupBuilder {
++    platform
++        .set(RenderPlugin {
++            render_creation: WgpuSettings {
++                backends: None,
++                ..default()
++            }
++            .into(),
++            ..default()
++        })
++        .disable::<bevy::log::LogPlugin>()
++        .disable::<bevy::winit::WinitPlugin>()
++}
++
+ /// Why any of the app's schedules cannot be ordered. As a run does, this
+ /// takes each schedule out of the world while it builds.
+ fn refusals(app: &mut App) -> Vec<String> {
+@@ -188,3 +196,35 @@ fn a_characters_own_options_are_read_before_the_first_frame() {
+     assert_eq!(own.wheel_zoom, saved.wheel_zoom);
+     let _ = std::fs::remove_dir_all(&directory);
+ }
++
++/// The log starts with the app's plugins, so what the launch met before that
++/// has to wait for it.
++#[test]
++fn what_went_wrong_before_the_log_ran_reaches_it() {
++    use bevy::log::{tracing, tracing_subscriber};
++    let path = std::env::temp_dir().join(format!("eq-client-early-{}.log", std::process::id()));
++    let config = ViewerConfig {
++        early_warnings: vec!["Cannot read an example".into()],
++        ..ViewerConfig::default()
++    };
++    let mut log = None;
++    let _app = assemble(
++        ui_replay::empty_zone(),
++        None,
++        config,
++        Source::Offline(Preview::default()),
++        |platform| {
++            let started = tracing_subscriber::fmt()
++                .with_ansi(false)
++                .with_writer(std::fs::File::create(&path).unwrap())
++                .finish();
++            log = Some(tracing::subscriber::set_default(started));
++            without_a_screen(platform)
++        },
++    )
++    .expect("no script control directory was asked for");
++    drop(log);
++    let text = std::fs::read_to_string(&path).unwrap();
++    std::fs::remove_file(path).unwrap();
++    assert!(text.contains("Cannot read an example"), "{text}");
++}
+diff --git a/crates/eq-client-render/src/lib.rs b/crates/eq-client-render/src/lib.rs
+index 427871bb..9c2e5256 100644
+--- a/crates/eq-client-render/src/lib.rs
++++ b/crates/eq-client-render/src/lib.rs
+@@ -527,9 +527,13 @@ fn assemble(
+             .disable::<bevy::audio::AudioPlugin>()
+             .add(sounds::output::OutputPlugin),
+     ));
+-    if let Some(build) = app.world().resource::<ViewerSettings>().0.build_identity {
++    let settings = &app.world().resource::<ViewerSettings>().0;
++    if let Some(build) = settings.build_identity {
+         info!(build, "Client build identity");
+     }
++    for warning in &settings.early_warnings {
++        warn!("{warning}");
++    }
+     theme::install_font(&mut app, installed_client);
+     theme::install_font_options(&mut app);
+     app.add_systems(
+diff --git a/crates/eq-client-state/src/config.rs b/crates/eq-client-state/src/config.rs
+index 91bff3ff..e2e78b9d 100644
+--- a/crates/eq-client-state/src/config.rs
++++ b/crates/eq-client-state/src/config.rs
+@@ -31,6 +31,9 @@ impl std::fmt::Debug for PackedCompiler {
+ pub struct ViewerConfig {
+     /// Application-supplied compile-time provenance for the startup log.
+     pub build_identity: Option<&'static str>,
++    /// What went wrong at the launch before the log was running, for the
++    /// startup log.
++    pub early_warnings: Vec<String>,
+     /// The shader compiler for Direct3D 12 this build carries; None in a build
+     /// made without one.
+     pub shader_compiler: Option<PackedCompiler>,
+diff --git a/crates/eq-client-state/src/profile_files.rs b/crates/eq-client-state/src/profile_files.rs
+index fdd4d72a..7327953d 100644
+--- a/crates/eq-client-state/src/profile_files.rs
++++ b/crates/eq-client-state/src/profile_files.rs
+@@ -194,23 +194,35 @@ impl FileKind {
+ 
+     /// Refuses a text a newer client wrote.
+     fn check(&self, text: Option<String>) -> io::Result<Option<String>> {
+-        let newer = |text: &String| {
+-            let (family, known) = self.header?.rsplit_once('v')?;
+-            let read = text.lines().next()?.strip_prefix(family)?;
+-            let read = read.strip_prefix('v')?.trim().parse::<u32>();
+-            let known = known.parse().ok()?;
+-            Some(read.map_or(true, |read| read > known))
+-        };
+-        if text.as_ref().and_then(newer).unwrap_or(false) {
+-            return Err(io::Error::new(
+-                io::ErrorKind::Unsupported,
+-                "a newer version of this client wrote it",
+-            ));
++        if let (Some(text), Some(header)) = (&text, self.header) {
++            check_version(text, header)?;
+         }
+         Ok(text)
+     }
+ }
+ 
++/// Refuses a text a newer client wrote: one whose first line is `header`,
++/// `# <what> v<number>`, with a higher number.
++///
++/// # Errors
++/// Says that a newer client wrote the text.
++pub fn check_version(text: &str, header: &str) -> io::Result<()> {
++    let newer = || {
++        let (family, known) = header.rsplit_once('v')?;
++        let read = text.lines().next()?.strip_prefix(family)?;
++        let read = read.strip_prefix('v')?.trim().parse::<u32>();
++        let known = known.parse().ok()?;
++        Some(read.map_or(true, |read| read > known))
++    };
++    if newer().unwrap_or(false) {
++        return Err(io::Error::new(
++            io::ErrorKind::Unsupported,
++            "a newer version of this client wrote it",
++        ));
++    }
++    Ok(())
++}
++
+ /// What [`Store::follow`] found for the profile it changed to.
+ #[derive(Clone, Debug, PartialEq, Eq)]
+ pub enum Found {
+diff --git a/releasenotes/notes/unreadable-login-servers-7f4190c7a604d614.yaml b/releasenotes/notes/unreadable-login-servers-7f4190c7a604d614.yaml
+new file mode 100644
+index 00000000..e448da9a
+--- /dev/null
++++ b/releasenotes/notes/unreadable-login-servers-7f4190c7a604d614.yaml
+@@ -0,0 +1,2 @@
++fixes:
++  - "The client no longer overwrites a `login-servers.txt` that it cannot read, because an editor saved it as something other than UTF-8 or a newer client wrote it. You play on with the standard login servers until you mend the file, and `eq-client.log` says what is wrong with it."

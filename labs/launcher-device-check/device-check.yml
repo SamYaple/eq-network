@@ -1,0 +1,38 @@
+# Only for a branch of this name in a fork: does the launcher still know a folder
+# after its drive was mounted again?
+name: Device check
+on:
+  push:
+    branches: [device-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: |
+          rustup toolchain install 1.99.0 --profile minimal --no-self-update && rustup default 1.99.0
+          cargo build --quiet --locked -p eq-install --example remember && cp target/debug/examples/remember "$RUNNER_TEMP/new"
+          git checkout --quiet bae8a16387823bf7c3fb71da059279d7ad3a0234 -- crates/eq-install/src
+          cargo build --quiet --locked -p eq-install --example remember && cp target/debug/examples/remember "$RUNNER_TEMP/old"
+          if [ "$RUNNER_OS" = Linux ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq btrfs-progs xfsprogs exfatprogs dosfstools ntfs-3g "linux-modules-extra-$(uname -r)" > /dev/null 2>&1 || sudo apt-get install -y -qq btrfs-progs xfsprogs exfatprogs dosfstools ntfs-3g > /dev/null
+          fi
+          uname -sr
+          sudo python3 .github/device-check/devices.py "$RUNNER_TEMP/old" "$RUNNER_TEMP/new"
+          exit 0

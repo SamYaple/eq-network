@@ -1,0 +1,54 @@
+# Only for a branch of this name in a fork: runs the checks with the new library, and
+# the target tests with the old one.
+name: Targets check
+on:
+  push:
+    branches: [targets-check]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [old]
+    name: ${{ matrix.library }} library
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev
+          rustup toolchain install 1.99.0 --profile minimal -c clippy,rustfmt && rustup default 1.99.0
+      - name: Target tests
+        run: |
+          set +e
+          if [ '${{ matrix.library }}' = old ]; then
+            sed -i 's/4ffcd6426caf6c0b9b836ccf8eeb95b57e96face/4ed6cbd7c67f6df76749e812d14f227724fabb17/g' Cargo.toml Cargo.lock
+          fi
+          grep -n 'eq-network = ' Cargo.toml
+          cargo test --locked -p eq-client-core --no-fail-fast; echo "== $?: core tests"
+          cargo test --locked -p eq-client-render --lib --no-fail-fast -- target names entities; echo "== $?: render tests"
+          exit 0
+      - name: All checks
+        if: matrix.library == 'new'
+        run: |
+          set +e
+          step() { "$@"; echo "== $?: $*"; }
+          step cargo fmt --all --check
+          step cargo test --workspace --locked --no-fail-fast
+          step cargo test -p eq-client-movement --locked
+          step cargo clippy --workspace --all-targets --locked -- -D warnings
+          step cargo clippy -p eq-client-movement --all-targets --locked -- -D warnings
+          RUSTDOCFLAGS='-D warnings' step cargo doc --workspace --no-deps --locked
+          exit 0

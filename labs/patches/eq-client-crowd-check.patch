@@ -1,0 +1,324 @@
+diff --git a/.github/workflows/crowd-check.yml b/.github/workflows/crowd-check.yml
+new file mode 100644
+index 00000000..b82bb093
+--- /dev/null
++++ b/.github/workflows/crowd-check.yml
+@@ -0,0 +1,45 @@
++# Only for a branch of this name in a fork: what a frame costs as a zone fills up.
++name: Crowd check
++on:
++  push:
++    branches: [crowd-check]
++permissions:
++  contents: read
++jobs:
++  measure:
++    runs-on: ubuntu-latest
++    timeout-minutes: 75
++    continue-on-error: true
++    env:
++      CARGO_TERM_COLOR: never
++      CARGO_INCREMENTAL: 0
++      CARGO_PROFILE_DEV_DEBUG: 0
++      CARGO_PROFILE_TEST_DEBUG: line-tables-only
++      RUSTFLAGS: -C force-frame-pointers=yes
++    steps:
++      - uses: actions/checkout@v7.0.1
++        with:
++          persist-credentials: false
++      - name: Tools
++        run: |
++          sudo apt-get update -q
++          sudo apt-get install --no-install-recommends -y -q pkg-config libasound2-dev linux-tools-common "linux-tools-$(uname -r)"
++          sudo sysctl kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
++          rustup toolchain install 1.99.0 --profile minimal && rustup default 1.99.0
++          perf --version
++      - name: Measure
++        run: |
++          set +e
++          args="--locked --config profile.dev.opt-level=2 -p eq-client-render --lib"
++          cargo test $args --no-run; echo "== $?: build"
++          cargo test $args frames_in_a_crowd -- --ignored --nocapture; echo "== $?: frames"
++          for windows in "compass" "map" "map tracking target group raid"; do
++            CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER="perf record -q -F 499 --call-graph fp -o /tmp/perf.data" \
++              COUNT=400 WINDOWS="$windows" SECONDS_LONG=15 cargo test $args one_crowd -- --ignored --nocapture
++            echo "== $?: profile, windows: $windows"
++            echo "== with all it calls"
++            perf report -i /tmp/perf.data --children --stdio -g none --percent-limit 0.4 2>/dev/null | grep -E "eq_client|bevy_ui|bevy_text|taffy" | cut -c1-230 | head -70
++            echo "== by itself"
++            perf report -i /tmp/perf.data --no-children --stdio -g none --percent-limit 0.5 2>/dev/null | grep -v "^#" | cut -c1-200 | head -45
++          done
++          exit 0
+diff --git a/crates/eq-client-render/src/ui_replay/stage.rs b/crates/eq-client-render/src/ui_replay/stage.rs
+index c12bcacf..940b4daf 100644
+--- a/crates/eq-client-render/src/ui_replay/stage.rs
++++ b/crates/eq-client-render/src/ui_replay/stage.rs
+@@ -40,6 +40,7 @@ use std::{
+     time::{Duration, Instant},
+ };
+ 
++mod crowd;
+ mod questions;
+ mod rest;
+ mod still_pointer;
+diff --git a/crates/eq-client-render/src/ui_replay/stage/crowd.rs b/crates/eq-client-render/src/ui_replay/stage/crowd.rs
+new file mode 100644
+index 00000000..58c76e65
+--- /dev/null
++++ b/crates/eq-client-render/src/ui_replay/stage/crowd.rs
+@@ -0,0 +1,255 @@
++//! For a check in a fork only: what one frame of the client costs, without
++//! drawing it, as a zone fills up with characters.
++#![allow(clippy::all, clippy::pedantic)]
++use super::*;
++use crate::online::testing;
++use eq_client_core::{
++    SpawnKind, SpawnState, WorldPosition,
++    chat::{ChannelName, ChatLine, Message, Source},
++    tracking::{Tracked, TrackingUpdate},
++};
++
++struct Dice(u64);
++impl Dice {
++    fn roll(&mut self) -> u64 {
++        self.0 ^= self.0 << 13;
++        self.0 ^= self.0 >> 7;
++        self.0 ^= self.0 << 17;
++        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 16
++    }
++    fn within(&mut self, reach: f32) -> f32 {
++        (self.roll() % 20_001) as f32 / 10_000.0 * reach - reach
++    }
++}
++
++const FIRST: u16 = 100;
++
++fn place(dice: &mut Dice) -> WorldPosition {
++    WorldPosition {
++        x: dice.within(150.0),
++        y: dice.within(150.0),
++        z: 3.0,
++        heading: dice.within(256.0) + 256.0,
++    }
++}
++
++fn name(at: u16) -> String {
++    let letters = b"abcdefghijklmnopqrst";
++    let mut name = String::from("Player");
++    let mut at = usize::from(at);
++    for _ in 0..3 {
++        name.push(char::from(letters[at % letters.len()]));
++        at /= letters.len();
++    }
++    name
++}
++
++fn character(at: u16, dice: &mut Dice) -> SpawnState {
++    let player = at % 4 != 0;
++    SpawnState {
++        name: if player {
++            name(at)
++        } else {
++            format!("a_gnoll{at:03}")
++        },
++        class: Some((at % 15 + 1) as u8),
++        kind: if player {
++            SpawnKind::Player
++        } else {
++            SpawnKind::Npc
++        },
++        race: [1, 2, 3, 4, 5, 6, 128, 130][usize::from(at % 8)],
++        gender: u32::from(at % 2),
++        level: (at % 60 + 1) as u8,
++        size: 6.0,
++        pet_owner: None,
++        position: place(dice),
++        ..testing::pet(FIRST + at, 0)
++    }
++}
++
++/// The median, the 95th percentile and the longest, in milliseconds.
++fn sum(mut times: Vec<Duration>) -> String {
++    times.sort();
++    let ms = |at: usize| times[at.min(times.len() - 1)].as_secs_f64() * 1000.0;
++    format!(
++        "{:7.3} {:7.3} {:7.3}",
++        ms(times.len() / 2),
++        ms(times.len() * 95 / 100),
++        ms(times.len())
++    )
++}
++
++struct Crowd {
++    stage: Stage,
++    dice: Dice,
++    count: u16,
++    tick: u64,
++}
++
++impl Crowd {
++    fn new(count: u16, windows: &[&str]) -> Self {
++        let mut stage = Stage::before_play(&Setup {
++            size: UVec2::new(1920, 1080),
++            scale: 1.0,
++            ui_scale: 1.0,
++            ..Setup::default()
++        });
++        stage.enter();
++        {
++            let mut shown = stage.app.world_mut().resource_mut::<Shown>();
++            for name in windows {
++                shown.choose(WindowId::named(name).expect(name), true);
++            }
++        }
++        for _ in 0..SETTLE {
++            stage.update(Duration::from_millis(16));
++        }
++        Self {
++            stage,
++            dice: Dice(0x1234_5678_9abc_def1),
++            count,
++            tick: 0,
++        }
++    }
++
++    fn tell(&self, event: WorldEvent) {
++        self.stage
++            .updates
++            .send(WorldUpdate::Game(event))
++            .expect("the window takes news");
++    }
++
++    fn frame(&mut self) -> Duration {
++        let began = Instant::now();
++        self.stage.update(Duration::from_millis(16));
++        let took = began.elapsed();
++        while self.stage.commands.try_recv().is_ok() {}
++        took
++    }
++
++    /// Everybody appears at once, as on arriving in a zone.
++    fn arrive(&mut self) -> Duration {
++        let all = (0..self.count)
++            .map(|at| character(at, &mut self.dice))
++            .collect();
++        self.tell(WorldEvent::Spawns(all));
++        let listed = (0..self.count.min(100))
++            .map(|at| Tracked {
++                spawn_id: FIRST + at,
++                distance: f32::from(at),
++            })
++            .collect();
++        let first = self.frame();
++        self.tell(WorldEvent::Tracking(TrackingUpdate::Listed(listed)));
++        first
++    }
++
++    /// The news of one frame: each character moves every 0.7 s, some lose
++    /// or gain health, and people talk.
++    fn news(&mut self) {
++        self.tick += 1;
++        for at in (0..self.count).filter(|at| (u64::from(*at) + self.tick) % 42 == 0) {
++            let position = place(&mut self.dice);
++            let event = WorldEvent::Position {
++                spawn_id: FIRST + at,
++                position,
++                velocity: [self.dice.within(20.0), self.dice.within(20.0), 0.0],
++                forward: 0.0,
++                turn: 0.0,
++            };
++            self.tell(event);
++        }
++        if self.count > 0 && self.tick % 10 == 0 {
++            let at = (self.dice.roll() % u64::from(self.count)) as u16;
++            let event = WorldEvent::HealthPercent {
++                spawn_id: FIRST + at,
++                percent: (self.dice.roll() % 101) as u8,
++            };
++            self.tell(event);
++        }
++        if self.tick % 20 == 0 {
++            let line = ChatLine {
++                channel: ChannelName::Ooc,
++                sender: Some(name(1)),
++                target: None,
++                message: Message {
++                    message: None,
++                    message_hex: None,
++                    text: format!("line {} with some words in it", self.tick),
++                    item_links: Vec::new(),
++                },
++                source: Source::Server,
++                message_type: None,
++                tongue: None,
++            };
++            self.stage
++                .updates
++                .send(WorldUpdate::Chat(line))
++                .expect("the window takes news");
++        }
++    }
++}
++
++const SETS: &[(&str, &[&str])] = &[
++    ("as it starts", &[]),
++    ("map", &["map"]),
++    (
++        "map, tracking, target, group, raid",
++        &["map", "tracking", "target", "group", "raid"],
++    ),
++];
++
++#[test]
++#[ignore = "a measurement"]
++fn frames_in_a_crowd() {
++    println!("times in ms: median, 95th percentile, longest");
++    for (what, windows) in SETS {
++        println!("== windows: {what}");
++        println!(
++            "{:>5} {:>9}  {:^24}  {:^24}",
++            "count", "arrival", "nothing new", "busy"
++        );
++        for count in [0, 50, 100, 200, 400, 800] {
++            let mut crowd = Crowd::new(count, windows);
++            let arrival = crowd.arrive();
++            for _ in 0..60 {
++                crowd.frame();
++            }
++            let still = (0..300).map(|_| crowd.frame()).collect();
++            let busy = (0..600)
++                .map(|_| {
++                    crowd.news();
++                    crowd.frame()
++                })
++                .collect();
++            println!(
++                "{count:>5} {:>9.3}  {}  {}",
++                arrival.as_secs_f64() * 1000.0,
++                sum(still),
++                sum(busy)
++            );
++        }
++    }
++}
++
++/// `COUNT` characters and `WINDOWS` for `SECONDS_LONG`, for a profiler.
++#[test]
++#[ignore = "a measurement"]
++fn one_crowd() {
++    let read = |name: &str, or: &str| std::env::var(name).unwrap_or_else(|_| or.into());
++    let count = read("COUNT", "400").parse().unwrap();
++    let windows = read("WINDOWS", "map");
++    let windows: Vec<&str> = windows.split_whitespace().collect();
++    let long = Duration::from_secs(read("SECONDS_LONG", "20").parse().unwrap());
++    let mut crowd = Crowd::new(count, &windows);
++    crowd.arrive();
++    let until = Instant::now() + long;
++    let mut frames = 0;
++    while Instant::now() < until {
++        crowd.news();
++        crowd.frame();
++        frames += 1;
++    }
++    println!("{frames} frames in {long:?}");
++}
