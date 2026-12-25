@@ -412,7 +412,6 @@ impl Feature for Exchanges {
                 }
                 ExchangeUpdate::Accepted { by } => !asked && *by == partner,
                 ExchangeUpdate::Offered { .. }
-                | ExchangeUpdate::Unread { .. }
                 | ExchangeUpdate::Withdrawn { .. }
                 | ExchangeUpdate::Coins { .. } => !asked && exchange.partner == Partner::Player,
                 ExchangeUpdate::AcceptsReset => !asked,
@@ -494,11 +493,6 @@ impl Feature for Exchanges {
                     };
                     refused(world.session_id(), text, out)?;
                 }
-            }
-            WorldEvent::Exchange(ExchangeUpdate::Unread { index, kind }) => {
-                out.log.diagnostic(format!(
-                    "Their trade slot {index} holds a kind {kind} item record, which isn't read yet"
-                ))?;
             }
             // The server undid both sides' clicks.
             WorldEvent::Exchange(ExchangeUpdate::AcceptsReset) => {
