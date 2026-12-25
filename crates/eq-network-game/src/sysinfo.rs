@@ -13,9 +13,8 @@
 //!
 //! The record's fields were read off the wire twice: on 2026-10-30 under
 //! wine, and on 2026-10-31 from the official client on Windows entering P99
-//! (the second capture fixed the adapter fields' layout, the send point and
-//! which fields belong to the machine). Each constant below says where it
-//! came from.
+//! in XP SP2 compatibility mode. The two captures alone do not establish
+//! how a current Windows installation presents the display to Titanium.
 use crate::command::EncodedCommand;
 
 /// `OP_SystemInfo` (`0x1C4C`), the client's one-way report. The servers
@@ -56,19 +55,37 @@ pub enum WindowsVersion {
     /// The default, for hosts with no Windows of their own to name.
     #[default]
     XpServicePack2,
-    /// Windows 11, whose version number is 10.0 with no service pack.
-    /// Windows 10 has the same number and only the build tells the two
-    /// apart, so this record reads the same for both.
+    /// Windows XP Service Pack 3 (5.1), as reported in that compatibility mode.
+    XpServicePack3,
+    /// The graphical client's Windows 10/11 profile. A 32-bit program with
+    /// Titanium's manifest settings saw 6.2 without a service pack through
+    /// the same version query on two Windows 11 machines.
     Windows11,
 }
 
 impl WindowsVersion {
+    /// Virtual address space of the original 32-bit program in MiB.
+    /// All three modes gave the same value on Windows 11.
+    pub const VIRTUAL_MB: u32 = 2048;
+
+    /// Physical memory visible to the original program, in MiB. The XP
+    /// compatibility modes limited the same machine to half as much RAM.
+    #[must_use]
+    pub fn physical_mb(self, installed_mb: u32) -> u32 {
+        let limit = match self {
+            Self::XpServicePack2 | Self::XpServicePack3 => 1024,
+            Self::Windows11 => 2048,
+        };
+        installed_mb.min(limit)
+    }
+
     /// The four dwords at 196: platform id (2, the NT family), major, minor
     /// and service-pack major.
     const fn words(self) -> [u32; 4] {
         match self {
             Self::XpServicePack2 => [2, 5, 1, 2],
-            Self::Windows11 => [2, 10, 0, 0],
+            Self::XpServicePack3 => [2, 5, 1, 3],
+            Self::Windows11 => [2, 6, 2, 0],
         }
     }
 
@@ -76,6 +93,7 @@ impl WindowsVersion {
     const fn service_pack(self) -> &'static str {
         match self {
             Self::XpServicePack2 => "Service Pack 2",
+            Self::XpServicePack3 => "Service Pack 3",
             Self::Windows11 => "",
         }
     }
@@ -117,10 +135,10 @@ pub struct SysInfo {
     /// The processor's brand string, as the CPU reports it. Longer than
     /// 50 characters is cut, as the fixed field forces.
     pub cpu: String,
-    /// Physical memory, in megabytes, as the record holds it (the host
-    /// applies whatever cap the official record shows).
+    /// Physical memory in MiB. Encoding applies [the profile's limit](WindowsVersion::physical_mb).
     pub physical_mb: u32,
-    /// Virtual memory, in megabytes, as the record holds it.
+    /// Retained for existing host literals. Encoding always writes
+    /// [the program's address space](WindowsVersion::VIRTUAL_MB) regardless of this value.
     pub virtual_mb: u32,
     /// Colour depth, in bits: the record carries it for the desktop and
     /// again for the game screen.
@@ -129,9 +147,9 @@ pub struct SysInfo {
     pub desktop_width: u32,
     /// The desktop's height.
     pub desktop_height: u32,
-    /// The width the game screen is in.
+    /// The width of the game window in physical pixels.
     pub screen_width: u32,
-    /// The height the game screen is in.
+    /// The height of the game window in physical pixels.
     pub screen_height: u32,
     /// The screen's refresh rate, in hertz.
     pub refresh_hz: u32,
@@ -141,11 +159,10 @@ pub struct SysInfo {
     /// The three device format checks at offset 120, one byte each, 1 where
     /// the adapter takes the format (A4R4G4B4, DXT1, DXT3).
     pub formats: [u8; 3],
-    /// The display adapter's description, in a 32-byte field at offset
-    /// 123, cut to 32 bytes with no terminator, as the capture shows.
+    /// The display adapter's description. The graphical profile has room
+    /// for 64 bytes followed by a NUL. The XP profile keeps the first 32.
     pub adapter: String,
-    /// The display device's name (such as `\\.\DISPLAY1`), in a 33-byte
-    /// field at offset 155, 32 at most and a NUL.
+    /// The display device name used only for the XP profile.
     pub device: String,
 }
 
@@ -164,26 +181,41 @@ impl SysInfo {
         body[20..25].clone_from_slice(&ENGINE_FLAGS);
         // The CPU's brand, in its 51-byte field: 50 at most, NUL-padded.
         put_cuts(&mut body, 25, 51, &self.cpu);
-        body[76..80].clone_from_slice(&self.physical_mb.to_le_bytes());
-        body[80..84].clone_from_slice(&self.virtual_mb.to_le_bytes());
-        // The desktop, then the game screen, each with its colour depth,
-        // and a word between the pairs that reads zero in both captures.
+        let physical = self.windows.physical_mb(self.physical_mb);
+        body[76..80].clone_from_slice(&physical.to_le_bytes());
+        body[80..84].clone_from_slice(&WindowsVersion::VIRTUAL_MB.to_le_bytes());
+        match self.windows {
+            WindowsVersion::XpServicePack2 | WindowsVersion::XpServicePack3 => {
+                put_cut(&mut body, 123, 32, &self.adapter);
+                put_cuts(&mut body, 155, 33, &self.device);
+            }
+            WindowsVersion::Windows11 => {
+                // Titanium copies the engine description up to the first
+                // NUL. Why the XP capture also shows a device at byte 155
+                // is unknown. Leave space for the terminator before 188.
+                let adapter = self
+                    .adapter
+                    .split_once('\0')
+                    .map_or(self.adapter.as_str(), |(name, _)| name);
+                put_cuts(&mut body, 123, 65, adapter);
+            }
+        }
+        // In every mode the engine reads the game size first, then the
+        // adapter mode. The XP capture had equal sizes and cannot tell them apart.
         for (at, value) in [
             (84, self.color_depth),
-            (88, self.desktop_width),
-            (92, self.desktop_height),
+            (88, self.screen_width),
+            (92, self.screen_height),
             (96, 0),
             (100, self.color_depth),
-            (104, self.screen_width),
-            (108, self.screen_height),
+            (104, self.desktop_width),
+            (108, self.desktop_height),
             (112, self.refresh_hz),
             (116, self.texture_memory),
         ] {
             body[at..at + 4].clone_from_slice(&value.to_le_bytes());
         }
         body[120..123].clone_from_slice(&self.formats);
-        put_cut(&mut body, 123, 32, &self.adapter);
-        put_cuts(&mut body, 155, 33, &self.device);
         body[188..196].clone_from_slice(&by_words(&OBSERVED_188));
         body[196..212].clone_from_slice(&by_words(&self.windows.words()));
         // The service-pack string, in its 128-byte field: 127 at most and
@@ -203,7 +235,7 @@ impl Default for SysInfo {
             windows: WindowsVersion::default(),
             cpu: String::new(),
             physical_mb: 0,
-            virtual_mb: 0,
+            virtual_mb: WindowsVersion::VIRTUAL_MB,
             color_depth: 0,
             desktop_width: 0,
             desktop_height: 0,
@@ -272,8 +304,32 @@ mod tests {
     }
 
     #[test]
-    fn the_record_lays_every_field_where_the_captures_saw_it() {
-        let packet = report().encode();
+    fn xp_writes_the_game_window_before_a_larger_desktop() {
+        for windows in [
+            WindowsVersion::XpServicePack2,
+            WindowsVersion::XpServicePack3,
+        ] {
+            let packet = SysInfo {
+                windows,
+                ..report()
+            }
+            .encode();
+            let word = |at: usize| u32::from_le_bytes(packet.body[at..at + 4].try_into().unwrap());
+            assert_eq!((word(88), word(92)), (1280, 720));
+            assert_eq!((word(104), word(108), word(112)), (1920, 1080, 60));
+        }
+    }
+
+    #[test]
+    fn the_default_logger_layout_keeps_both_sizes_at_800_by_600() {
+        let packet = SysInfo {
+            desktop_width: 800,
+            desktop_height: 600,
+            screen_width: 800,
+            screen_height: 600,
+            ..report()
+        }
+        .encode();
         assert_eq!(packet.opcode, 0x1c4c);
         assert_eq!(packet.body.len(), RECORD_BYTES);
         let word = |at: usize| u32::from_le_bytes(packet.body[at..at + 4].try_into().unwrap());
@@ -287,17 +343,19 @@ mod tests {
         assert_eq!(word(76), 1024);
         assert_eq!(word(80), 2048);
         assert_eq!(word(84), 32);
-        assert_eq!(word(88), 1920);
-        assert_eq!(word(92), 1080);
+        assert_eq!(word(88), 800);
+        assert_eq!(word(92), 600);
         assert_eq!(word(96), 0);
         assert_eq!(word(100), 32);
-        assert_eq!(word(104), 1280);
-        assert_eq!(word(108), 720);
+        assert_eq!(word(104), 800);
+        assert_eq!(word(108), 600);
         assert_eq!(word(112), 60);
         assert_eq!(word(116), 0x3f60_0000);
         assert_eq!(&packet.body[120..123], &[1, 0, 1]);
         assert!(packet.body[123..].starts_with(b"Test Display Adapter\0"));
         assert!(packet.body[155..].starts_with(b"\\\\.\\DISPLAY1\0"));
+        assert!(packet.body[143..155].iter().all(|&byte| byte == 0));
+        assert!(packet.body[167..188].iter().all(|&byte| byte == 0));
         assert_eq!(word(188), 0);
         assert_eq!(word(192), 0);
         assert_eq!(
@@ -310,7 +368,42 @@ mod tests {
     }
 
     #[test]
-    fn windows_11_goes_out_as_10_0_with_no_service_pack() {
+    fn a_host_cannot_mix_the_windows_memory_limits() {
+        for (windows, cap) in [
+            (WindowsVersion::XpServicePack2, 1024),
+            (WindowsVersion::XpServicePack3, 1024),
+            (WindowsVersion::Windows11, 2048),
+        ] {
+            for ram in [0, 768, 1024, 1500, 2048, u32::MAX] {
+                let body = SysInfo {
+                    windows,
+                    physical_mb: ram,
+                    virtual_mb: 4096,
+                    ..report()
+                }
+                .encode()
+                .body;
+                let word = |at: usize| u32::from_le_bytes(body[at..at + 4].try_into().unwrap());
+                assert_eq!(word(76), ram.min(cap));
+                assert_eq!(word(80), 2048);
+            }
+        }
+    }
+
+    #[test]
+    fn xp_service_pack_three_changes_only_the_pack_number_and_text() {
+        let mut expected = report().encode().body;
+        expected[208] = 3;
+        expected[216..230].copy_from_slice(b"Service Pack 3");
+        let third = SysInfo {
+            windows: WindowsVersion::XpServicePack3,
+            ..report()
+        };
+        assert_eq!(third.encode().body, expected);
+    }
+
+    #[test]
+    fn a_windows_11_report_uses_the_version_seen_by_the_original_program() {
         let xp = report().encode().body;
         let eleven = SysInfo {
             windows: WindowsVersion::Windows11,
@@ -320,10 +413,49 @@ mod tests {
         .body;
         assert_eq!(
             &eleven[196..212],
-            &[2, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            &[2, 0, 0, 0, 6, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]
         );
         assert!(eleven[212..].iter().all(|&byte| byte == 0));
-        assert_eq!(eleven[..196], xp[..196], "only the Windows fields differ");
+        assert_eq!(eleven[..88], xp[..88]);
+        assert_eq!(eleven[96..104], xp[96..104]);
+        assert_eq!(eleven[112..123], xp[112..123]);
+        assert_eq!(eleven[188..196], xp[188..196]);
+    }
+
+    #[test]
+    fn the_game_window_precedes_the_desktop_in_the_graphical_report() {
+        let packet = SysInfo {
+            windows: WindowsVersion::Windows11,
+            cpu: "  Sample  CPU   ".into(),
+            ..report()
+        }
+        .encode();
+        let word = |at: usize| u32::from_le_bytes(packet.body[at..at + 4].try_into().unwrap());
+        assert_eq!(packet.body.len(), RECORD_BYTES);
+        assert!(packet.body[25..].starts_with(b"  Sample  CPU   \0"));
+        assert_eq!((word(88), word(92)), (1280, 720));
+        assert_eq!(word(96), 0);
+        assert_eq!((word(104), word(108), word(112)), (1920, 1080, 60));
+    }
+
+    #[test]
+    fn the_graphical_report_keeps_one_terminated_adapter_description() {
+        for (name, want) in [
+            ("Small".into(), "Small".into()),
+            ("x".repeat(48), "x".repeat(48)),
+            ("a".repeat(65), "a".repeat(64)),
+            (format!("{}é", "b".repeat(63)), "b".repeat(63)),
+            ("Card\0suffix".into(), "Card".into()),
+        ] {
+            let packet = SysInfo {
+                windows: WindowsVersion::Windows11,
+                adapter: name,
+                ..report()
+            }
+            .encode();
+            assert_eq!(&packet.body[123..123 + want.len()], want.as_bytes());
+            assert!(packet.body[123 + want.len()..188].iter().all(|&b| b == 0));
+        }
     }
 
     #[test]
